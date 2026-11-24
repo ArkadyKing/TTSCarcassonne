@@ -312,27 +312,38 @@ function onObjectDestroyed(dying_object)
     --this causes an issue when a script needs to draw the last card and doesn't know where it is
     --this code is meant to work around that problem
     if dying_object.getGUID() == tileStack_GUID or dying_object.getGUID() == riverBodyTiles_GUID then
-        local allObjects = getAllObjects()
-        for _, obj in ipairs(allObjects) do
-            if isCardObject(obj) then
-                local dX = dying_object.getPosition().x - obj.getPosition().x
-                local dZ = dying_object.getPosition().z - obj.getPosition().z
-                local rad = 0.01
-                if dX<rad and dX>-rad and dZ<rad and dZ>-rad then
-                    if obj.held_by_color == nil and obj.getGUID() ~= lastDrawnTile_GUID then
-                        if dying_object.getGUID() == tileStack_GUID then
-                            finalTile_GUID = obj.getGUID()
-                        elseif dying_object.getGUID() == riverBodyTiles_GUID then
-                            finalRiverTile_GUID = obj.getGUID()
-                        end
-                    end
-                end
-            end
+        local isRiver = dying_object.getGUID() == riverBodyTiles_GUID
+        local pos = dying_object.getPosition()
+        if not isRiver then lastTileStackPosition = {x = pos.x, z = pos.z} end
+        if not findRemainingStackTile({x = pos.x, z = pos.z, isRiver = isRiver}) then
+            --the remaining card may be spawned a frame after the deck is destroyed, so look again shortly
+            Timer.create({identifier='findRemainingStackTile' .. os.clock(), function_name='findRemainingStackTile', function_owner=nil, parameters={x = pos.x, z = pos.z, isRiver = isRiver}, delay=0.3})
         end
-        if dying_object.getGUID() == riverBodyTiles_GUID then
+        if isRiver then
             riverBodyTiles_GUID = nil
         end
     end
+end
+
+--finds the single tile left behind when a deck is destroyed and remembers it as finalTile_GUID (or finalRiverTile_GUID)
+--returns true if found
+function findRemainingStackTile(params)
+    local rad = 0.5
+    for _, obj in ipairs(getAllObjects()) do
+        if isCardObject(obj) and obj.held_by_color == nil and obj.getGUID() ~= lastDrawnTile_GUID then
+            local dX = params.x - obj.getPosition().x
+            local dZ = params.z - obj.getPosition().z
+            if dX<rad and dX>-rad and dZ<rad and dZ>-rad then
+                if params.isRiver then
+                    finalRiverTile_GUID = obj.getGUID()
+                else
+                    finalTile_GUID = obj.getGUID()
+                end
+                return true
+            end
+        end
+    end
+    return false
 end
 
 --called when the flier die is rolled. Checks to make sure the last player to pick it up was the player eligible to roll

@@ -831,6 +831,11 @@ function AIDrawTile(tileStack)
         end
     end
     if newTile == nil then
+        if tileStack == nil and (finalTile_GUID == nil or getObjectFromGUID(finalTile_GUID) == nil) and lastTileStackPosition ~= nil then
+            --the last tile was not found when the deck was destroyed; look for it where the deck was
+            finalTile_GUID = nil
+            findRemainingStackTile({x = lastTileStackPosition.x, z = lastTileStackPosition.z, isRiver = false})
+        end
         if tileStack ~= nil then
             if AI_DRAW_TILE_TO_HAND then
             newTile = tileStack.dealToColorWithOffset( {0,0,0}, true, handColor[activePlayers[currentPlayer]])
@@ -885,6 +890,9 @@ function AIChooseTileLocation(newTile)
 
     local validRotations = newTile.getVar("symmetry")
     if validRotations == nil then validRotations = 4 end
+
+    --tiles not from the tile stack (river tiles) are not in validTileLocations, so every opening must be checked directly
+    local isRiverPiece = unusedTiles[newTile.getGUID()] == nil
 
     if isTileInPlay() then
         if isRiverPiece then
@@ -967,6 +975,8 @@ function AIChooseTileLocation(newTile)
         AIMoveTileToLocation(newTile, highestScoreX, highestScoreZ, highestScoreRot)
     else
         allGameMessage({"MESSAGE_AI_NO_LOCATION"}, NEUTRAL_COLOR, nil)
+        local tileStack = nil
+        if not isRiverPiece then tileStack = getObjectFromGUID(tileStack_GUID) end --only return the tile if it came from the tile stack
         if tileStack ~= nil then
             tileStack.putObject(newTile)
             wait(2.0)

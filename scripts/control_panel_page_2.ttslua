@@ -112,7 +112,8 @@ function initializeControlPanelPage()
     button_parameters.position = {COLUMN_3, BUTTON_HEIGHT, ROW_5}
     button_parameters.tooltip = translate("TOOLTIP_TOWER")
     if Global.call('getControlPanelState', {key = 'TowerTowers'}) then
-        button_parameters.label = '' .. Global.call('getControlPanelState', {key = 'TowerNumTowers'})
+        local numTowers = Global.call('getControlPanelState', {key = 'TowerNumTowers'}) or 0
+        button_parameters.label = '' .. numTowers
     end
     self.createButton( button_parameters )
     btnIDs['btnTowerTowersToggle'] = index
@@ -243,7 +244,8 @@ function onAllButtonToggle(sPlayer, button_key)
                 self.editButton({index = btnIDs['btnTowerTowersToggle'], label = '0'})
             else
                 Global.call('setControlPanelState', {key = 'TowerTowers', value = true})
-                self.editButton({index = btnIDs['btnTowerTowersToggle'], label = '' .. Global.call('getControlPanelState', {key = 'TowerNumTowers'})})
+                local numTowers = Global.call('getControlPanelState', {key = 'TowerNumTowers'}) or 0
+                self.editButton({index = btnIDs['btnTowerTowersToggle'], label = '' .. numTowers})
             end
         else
             self.editButton({index = btnIDs['btn' .. key .. 'Toggle'], label = label})
@@ -258,7 +260,7 @@ end
 
 function onBaseFollowersDecr(Object, sPlayer)
     if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
-    local numFollowers = Global.call('getControlPanelState', {key = 'BaseNumFollowers'})
+    local numFollowers = Global.call('getControlPanelState', {key = 'BaseNumFollowers'}) or 0
     numFollowers = numFollowers - 1
     if numFollowers < 0 then numFollowers = 0 end
     if numFollowers == 6 then
@@ -270,7 +272,7 @@ end
 
 function onBaseFollowersIncr(Object, sPlayer)
     if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
-    local numFollowers = Global.call('getControlPanelState', {key = 'BaseNumFollowers'})
+    local numFollowers = Global.call('getControlPanelState', {key = 'BaseNumFollowers'}) or 0
     numFollowers = numFollowers + 1
     if numFollowers > 16 then numFollowers = 16 end
     if numFollowers == 8 then
@@ -288,7 +290,8 @@ function onBaseFollowerToggle(Object, sPlayer)
         printToColor(translate("MESSAGE_FOLLOWER_DISABLED_WARNING"), sPlayer, {1,0,0})
     else
         Global.call('setControlPanelState', {key = 'BaseFollower', value = true})
-        self.editButton({index = btnIDs['btnBaseFollowerToggle'], label = '' .. Global.call('getControlPanelState', {key = 'BaseNumFollowers'})})
+        local numFollowers = Global.call('getControlPanelState', {key = 'BaseNumFollowers'}) or 0
+        self.editButton({index = btnIDs['btnBaseFollowerToggle'], label = '' .. numFollowers})
     end
     checkAllCheckboxes()
 end
@@ -367,10 +370,10 @@ end
 
 function onTowersDecr(Object, sPlayer)
     if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
-    local numTowers = Global.call('getControlPanelState', {key = 'TowerNumTowers'})
+    local numTowers = Global.call('getControlPanelState', {key = 'TowerNumTowers'}) or 0
     numTowers = numTowers - 1
     if numTowers < 1 then numTowers = 1 end
-    if numTowers == NUM_TOWERS_PER_PLAYER[numPlayers] - 1 then
+    if numTowers == (NUM_TOWERS_PER_PLAYER[numPlayers] or 0) - 1 then
         printToColor(translate("MESSAGE_TOWER_COUNT_WARNING"), sPlayer, {1,0,0})
     end
     Global.call('setControlPanelState', {key = 'TowerNumTowers', value = numTowers})
@@ -379,10 +382,10 @@ end
 
 function onTowersIncr(Object, sPlayer)
     if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
-    local numTowers = Global.call('getControlPanelState', {key = 'TowerNumTowers'})
+    local numTowers = Global.call('getControlPanelState', {key = 'TowerNumTowers'}) or 0
     numTowers = numTowers + 1
     if numTowers > 30 then numTowers = 30 end
-    if numTowers == NUM_TOWERS_PER_PLAYER[numPlayers] + 1 then
+    if numTowers == (NUM_TOWERS_PER_PLAYER[numPlayers] or 0) + 1 then
         printToColor(translate("MESSAGE_TOWER_COUNT_WARNING"), sPlayer, {1,0,0})
     end
     Global.call('setControlPanelState', {key = 'TowerNumTowers', value = numTowers})
@@ -396,7 +399,8 @@ function onTowerTowersToggle(Object, sPlayer)
         self.editButton({index = btnIDs['btnTowerTowersToggle'], label = '0'})
     else
         Global.call('setControlPanelState', {key = 'TowerTowers', value = true})
-        self.editButton({index = btnIDs['btnTowerTowersToggle'], label = '' .. Global.call('getControlPanelState', {key = 'TowerNumTowers'})})
+        local numTowers = Global.call('getControlPanelState', {key = 'TowerNumTowers'}) or 0
+        self.editButton({index = btnIDs['btnTowerTowersToggle'], label = '' .. numTowers})
     end
     checkAllCheckboxes()
 end
@@ -410,6 +414,7 @@ function onPlayerChangedColor(player)
         end
     end
     if Global.call('getControlPanelState', {key = 'TowerTowers'}) then
-        self.editButton({index = btnIDs['btnTowerTowersToggle'], label = '' .. NUM_TOWERS_PER_PLAYER[numPlayers]})
+        local towersPerPlayer = NUM_TOWERS_PER_PLAYER[numPlayers] or 0
+        self.editButton({index = btnIDs['btnTowerTowersToggle'], label = '' .. towersPerPlayer})
     end
 end
