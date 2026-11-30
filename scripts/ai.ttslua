@@ -84,13 +84,16 @@ function AIStateHandler()
             -- end
         end
         gameNotification({"MESSAGE_AI_CALCULATING"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+        --a tile bought at a bazaar is played instead of drawing one
+        local bazaarTile = BCnBBazaarTileToPlay()
+        if bazaarTile ~= nil then aiCurrentTile_GUID = bazaarTile end
         startLuaCoroutine(self, 'AIDrawTileAndChooseTileLocation')
     elseif turnState == 'place gold on tile' then
-        gameNotification("AI not implemented for expansion: The Goldmines", NEUTRAL_COLOR, activePlayers[currentPlayer])
+        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Goldmines")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         goldAddGoldToTile(lastPlacedTileX, lastPlacedTileZ)
 		nextState('next')
     elseif turnState == 'awaiting gold placement' then
-        gameNotification("AI not implemented for expansion: The Goldmines", NEUTRAL_COLOR, activePlayers[currentPlayer])
+        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Goldmines")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         return goldDisplayButtons()
     elseif turnState == 'awaiting figure decision' then
         if aiHighestScorePos == nil then
@@ -100,11 +103,11 @@ function AIStateHandler()
             return AIMoveFigureToLocation()
         end
     elseif turnState == 'wait for flier roll' then
-        gameNotification("AI not implemented for expansion: The Fliers", NEUTRAL_COLOR, activePlayers[currentPlayer])
+        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Flier")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         --gameNotification("MESSAGE_FLIER_DIE_PROMPT", NEUTRAL_COLOR, activePlayers[currentPlayer])
         return
     elseif turnState == 'awaiting flier decision' then
-        gameNotification("AI not implemented for expansion: The Fliers", NEUTRAL_COLOR, activePlayers[currentPlayer])
+        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Flier")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         --gameNotification("MESSAGE_FLIER_PROMPT", NEUTRAL_COLOR, activePlayers[currentPlayer])
         return
     elseif turnState == 'post figure event - prompt shepherd' then
@@ -114,16 +117,16 @@ function AIStateHandler()
             return nextState('next')
         end
     elseif turnState == 'awaiting phantom decision' then
-        gameNotification("AI not implemented for expansion: The Phantoms", NEUTRAL_COLOR, activePlayers[currentPlayer])
+        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("Phantoms")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         return
     elseif turnState == 'wait for flier roll - phantom' then
-        gameNotification("AI not implemented for expansion: The Fliers", NEUTRAL_COLOR, activePlayers[currentPlayer])
+        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Flier")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         return
     elseif turnState == 'awaiting flier decision - phantom' then
-        gameNotification("AI not implemented for expansion: The Fliers", NEUTRAL_COLOR, activePlayers[currentPlayer])
+        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Flier")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         return
     elseif turnState == 'post figure event - dragon movement' then
-        gameNotification("AI not implemented for expansion: The Princess & The Dragon", NEUTRAL_COLOR, activePlayers[currentPlayer])
+        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Princess & The Dragon")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         return
         --if currentMiniTurn > #activePlayers then currentMiniTurn = 1 end
         --if PnDIsDragonMovesRemaining() then
@@ -150,6 +153,8 @@ function AIInitializeMetadata()
     if aiCurrentTile_GUID ~= nil and finalTile_GUID ~= aiCurrentTile_GUID then --tile had already been drawn from the stack. Add one to it.
         tilesRemaining = tilesRemaining + 1
     end
+    --tiles bought at a bazaar are out of the stack, but not played yet
+    tilesRemaining = tilesRemaining + #BCnBBazaarTilesOutOfStack(aiCurrentTile_GUID)
     validTileLocations = {}
     tileConnectionOdds = {}
     for x, tileColumn in pairs(tileGrid) do
@@ -205,6 +210,14 @@ function AIMemorizeCards(tileStack)
             unusedTiles[aiCurrentTile_GUID].sides = aiCurrentTile.getTable("sides")
             unusedTiles[aiCurrentTile_GUID].linkedQuadrants = aiCurrentTile.getTable("linkedQuadrants")
             unusedTiles[aiCurrentTile_GUID].linkedOctants = aiCurrentTile.getTable("linkedOctants")
+        end
+    end
+
+    --also include tiles bought at a bazaar that are not played yet
+    for _, guid in ipairs(BCnBBazaarTilesOutOfStack(aiCurrentTile_GUID)) do
+        local bazaarTile = getObjectFromGUID(guid)
+        if bazaarTile ~= nil and bazaarTile.getVar("tileDataId") ~= nil then
+            unusedTiles[guid] = bazaarTile.getVar("tileDataId")
         end
     end
 
@@ -758,6 +771,8 @@ function AIDrawTileAndChooseTileLocation()
     if aiCurrentTile_GUID ~= nil and finalTile_GUID ~= aiCurrentTile_GUID then --tile had already been drawn from the stack. Add one to it.
         actualTilesRemaining = actualTilesRemaining + 1
     end
+    --tiles bought at a bazaar are out of the stack, but not played yet
+    actualTilesRemaining = actualTilesRemaining + #BCnBBazaarTilesOutOfStack(aiCurrentTile_GUID)
     if tileStack ~= nil and actualTilesRemaining ~= tilesRemaining then
         allGameMessage({"MESSAGE_AI_RECALCULATING_ODDS"}, ERROR_COLOR, nil)
         tilesRemaining = actualTilesRemaining
@@ -832,6 +847,11 @@ function AIDrawTile(tileStack)
         end
     end
     if newTile == nil then
+        if tileStack == nil and (finalTile_GUID == nil or getObjectFromGUID(finalTile_GUID) == nil) and lastTileStackPosition ~= nil then
+            --the last tile was not found when the deck was destroyed; look for it where the deck was
+            finalTile_GUID = nil
+            findRemainingStackTile({x = lastTileStackPosition.x, z = lastTileStackPosition.z, isRiver = false})
+        end
         if tileStack ~= nil then
             if AI_DRAW_TILE_TO_HAND then
             newTile = tileStack.dealToColorWithOffset( {0,0,0}, true, handColor[activePlayers[currentPlayer]])
@@ -886,6 +906,9 @@ function AIChooseTileLocation(newTile)
 
     local validRotations = newTile.getVar("symmetry")
     if validRotations == nil then validRotations = 4 end
+
+    --tiles not from the tile stack (river tiles) are not in validTileLocations, so every opening must be checked directly
+    local isRiverPiece = unusedTiles[newTile.getGUID()] == nil
 
     if isTileInPlay() then
         if isRiverPiece then
@@ -968,6 +991,8 @@ function AIChooseTileLocation(newTile)
         AIMoveTileToLocation(newTile, highestScoreX, highestScoreZ, highestScoreRot)
     else
         allGameMessage({"MESSAGE_AI_NO_LOCATION"}, NEUTRAL_COLOR, nil)
+        local tileStack = nil
+        if not isRiverPiece then tileStack = getObjectFromGUID(tileStack_GUID) end --only return the tile if it came from the tile stack
         if tileStack ~= nil then
             tileStack.putObject(newTile)
             wait(2.0)
@@ -1035,7 +1060,8 @@ function AICalculateBaselineScoresEasy()
             local playerPossessions = getObjectFromGUID(playerPossessionScriptingZones[player]).getObjects()
             for _, obj in ipairs(playerPossessions) do
                 local tokenName = obj.getVar('tokenName')
-                if table.contains(TRADE_GOOD_TYPES, tokenName) then
+                if table.contains(TRADE_TOKEN_TYPES, tokenName) then
+                    tokenName = string.sub(tokenName, 1, -7) --'Wine Token' -> 'Wine'
                     local quantity = obj.getQuantity()
                     if quantity == -1 then quantity = 1 end
                     if tradeTokenCounts[tokenName][player] == nil then
@@ -1347,7 +1373,7 @@ function AICalculateActiveScoresEasy(newXIndex, newZIndex)
                     local playerPossessions = getObjectFromGUID(playerPossessionScriptingZones[player]).getObjects()
                     local playerNumTokens = 0
                     for _, obj in ipairs(playerPossessions) do
-                        if obj.getVar('tokenName') == specialFeature then
+                        if obj.getVar('tokenName') == specialFeature .. ' Token' then
                             local quantity = obj.getQuantity()
                             if quantity == -1 then quantity = 1 end
                             if tradeTokenCounts[player] == nil then
@@ -1743,7 +1769,8 @@ function AICalculateBaselineScores()
             local playerPossessions = getObjectFromGUID(playerPossessionScriptingZones[player]).getObjects()
             for _, obj in ipairs(playerPossessions) do
                 local tokenName = obj.getVar('tokenName')
-                if table.contains(TRADE_GOOD_TYPES, tokenName) then
+                if table.contains(TRADE_TOKEN_TYPES, tokenName) then
+                    tokenName = string.sub(tokenName, 1, -7) --'Wine Token' -> 'Wine'
                     local quantity = obj.getQuantity()
                     if quantity == -1 then quantity = 1 end
                     tradeTokenCounts[tokenName][player] = tradeTokenCounts[tokenName][player] + quantity
@@ -2888,7 +2915,14 @@ function AIMoveFigureToLocation()
     local x, z = getFeatureLocation(lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
     aiChosenFigure = getObjectFromGUID(aiChosenFigure_GUID)
     --NOTE: if pos > 12, rotation is always the same. This could be considered a flaw in the case of positions where there are rotating snap points since setPositionSmooth will ignore them. However, I don't think there's an easy way to solve it.
-    local pieceRotation = getPositionYawRotation(aiHighestScorePos, 180)
+    local pieceRotation = BCnBFigureYaw(lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos, getPositionYawRotation(aiHighestScorePos, 180))
+    --on a bridge the figure goes on top of it, in the middle of the tile (Bridges, Castles & Bazaars)
+    local dropY = 1.5
+    local bridgeHeight = BCnBBridgeMarkerHeight(lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
+    if bridgeHeight ~= nil then
+        x, z = 0, 0
+        dropY = bridgeHeight + 0.3
+    end
     if table.contains(MEEPLE_TYPES, aiChosenFigure.getVar('figureName')) and nameOfFeature == 'Field' then
         --lay the Follower down
         if AI_ANIMATIONS_ENABLED then
@@ -2906,10 +2940,10 @@ function AIMoveFigureToLocation()
     end
     aiChosenFigure.interactable = false
     if AI_ANIMATIONS_ENABLED then
-        aiChosenFigure.setPositionSmooth({(x * TILE_SPACING) + (lastPlacedTileX * TILE_SPACING) - MIDDLE_OFFSET.x, 1.5, (z * TILE_SPACING) + (lastPlacedTileZ * TILE_SPACING) - MIDDLE_OFFSET.z})
+        aiChosenFigure.setPositionSmooth({(x * TILE_SPACING) + (lastPlacedTileX * TILE_SPACING) - MIDDLE_OFFSET.x, dropY, (z * TILE_SPACING) + (lastPlacedTileZ * TILE_SPACING) - MIDDLE_OFFSET.z})
         Timer.create({identifier=aiChosenFigure.getGUID() .. os.clock(), function_name='AILockFigure', function_owner=nil, parameters={figure=aiChosenFigure}, delay=2.0})
     else
-        aiChosenFigure.setPosition({(x * TILE_SPACING) + (lastPlacedTileX * TILE_SPACING) - MIDDLE_OFFSET.x, 1.5, (z * TILE_SPACING) + (lastPlacedTileZ * TILE_SPACING) - MIDDLE_OFFSET.z})
+        aiChosenFigure.setPosition({(x * TILE_SPACING) + (lastPlacedTileX * TILE_SPACING) - MIDDLE_OFFSET.x, dropY, (z * TILE_SPACING) + (lastPlacedTileZ * TILE_SPACING) - MIDDLE_OFFSET.z})
         Timer.create({identifier=aiChosenFigure.getGUID() .. os.clock(), function_name='AILockFigure', function_owner=nil, parameters={figure=aiChosenFigure}, delay=0.5})
     end
 end

@@ -32,6 +32,7 @@ function onload(save_state)
         HaSLoadData(saved_data)
         flierLoadData(saved_data)
         ferryLoadData(saved_data)
+        BCnBLoadData(saved_data)
         finalTile_GUID = saved_data.finalTile_GUID
         lastPlacedTileX = saved_data.lastPlacedTileX
         lastPlacedTileZ = saved_data.lastPlacedTileZ
@@ -182,10 +183,11 @@ function onSave()
     TnBSaveData(toSave)
     KnRBSaveData(toSave)
     PnDSaveData(toSave)
-    towerLoadData(toSave)
+    towerSaveData(toSave)
     HaSSaveData(toSave)
     flierSaveData(toSave)
     ferrySaveData(toSave)
+    BCnBSaveData(toSave)
     return jsonencode(toSave)
 end
 
@@ -196,7 +198,7 @@ function onPlayerChangedColor(player_color)
     for _, color in ipairs(PLAYER_COLORS) do
         if Player[color].seated and controlPanelSettings[color .. 'Control'] ~= nil then
             allGameMessage({"MESSAGE_HOTSEAT_TAKEN", {'{p1}', stringToBracketedHex(controlPanelSettings[color .. 'Control']) .. getPlayerOwnerName(color) .. RGBToBracketedHex(NEUTRAL_COLOR)}, {'{c1}', stringToBracketedHex(color) .. translate(color) .. RGBToBracketedHex(NEUTRAL_COLOR)}}, NEUTRAL_COLOR)
-            controlPanelSettings[color .. 'Control'] = value
+            controlPanelSettings[color .. 'Control'] = nil
         end
         if controlPanelSettings[color .. 'Control'] ~= nil and controlPanelSettings[color .. 'Control']:sub(1,2) ~= 'AI' and not Player[controlPanelSettings[color .. 'Control']].seated then
             allGameMessage({"MESSAGE_HOTSEAT_OWNER_MOVED", {'{c1}', stringToBracketedHex(color) .. translate(color) .. RGBToBracketedHex(NEUTRAL_COLOR)}, {'{c2}', stringToBracketedHex(controlPanelSettings[color .. 'Control']) .. translate(controlPanelSettings[color .. 'Control']) .. RGBToBracketedHex(NEUTRAL_COLOR)}}, stringColorToRGB(color))
@@ -221,7 +223,8 @@ end
 function onObjectSpawn(spawned_object)
     --This is intended to be called when a tile is drawn from the stack.
     if isTileObject(spawned_object) then
-        if controlPanelSettings['PnDDragon'] and not PnDIsDragonAwake(getTileDataForTile(spawned_object).specialFeatures) then
+        local specialFeatures = getTileDataForTile(spawned_object).specialFeatures
+        if controlPanelSettings['PnDDragon'] and PnDTileHasDragon(specialFeatures) and not PnDIsDragonAwake(specialFeatures) then
             gameNotification({"MESSAGE_DRAGON_TILE_DRAWN_BEFORE_AWAKENED"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         end
     end
@@ -231,26 +234,36 @@ function onObjectDestroyed(dying_object)
     --when the 2nd to last card in the deck is drawn, the deck is destroyed, even though one card remains
     --this causes an issue when a script needs to draw the last card and doesn't know where it is
     --this code is meant to work around that problem
-    local needHandling = dying_object.getGUID() == tileStack_GUID or riverIsObjectDestroyed(dying_object)
-    if needHandling then
-        local allObjects = getAllObjects()
-        for _, obj in ipairs(allObjects) do
-            if isTileObject(obj) then
-                local dX = dying_object.getPosition().x - obj.getPosition().x
-                local dZ = dying_object.getPosition().z - obj.getPosition().z
-                local rad = 0.01
-                if dX<rad and dX>-rad and dZ<rad and dZ>-rad then
-                    if obj.held_by_color == nil and obj.getGUID() ~= lastDrawnTile_GUID then
-                        if dying_object.getGUID() == tileStack_GUID then
-                            finalTile_GUID = obj.getGUID()
-                        elseif riverIsObjectDestroyed(dying_object) then
-                            riverHandleObjectDestroyed(obj)
-                        end
-                    end
+    local isRiver = riverIsObjectDestroyed(dying_object)
+    if dying_object.getGUID() == tileStack_GUID or isRiver then
+        local pos = dying_object.getPosition()
+        if not isRiver then lastTileStackPosition = {x = pos.x, z = pos.z} end
+        if not findRemainingStackTile({x = pos.x, z = pos.z, isRiver = isRiver}) then
+            --the remaining card may be spawned a frame after the deck is destroyed, so look again shortly
+            Timer.create({identifier='findRemainingStackTile' .. os.clock(), function_name='findRemainingStackTile', function_owner=nil, parameters={x = pos.x, z = pos.z, isRiver = isRiver}, delay=0.3})
+        end
+    end
+end
+
+--finds the single tile left behind when a deck is destroyed and remembers it as finalTile_GUID (or as the final river tile)
+--returns true if found
+function findRemainingStackTile(params)
+    local rad = 0.5
+    for _, obj in ipairs(getAllObjects()) do
+        if isCardObject(obj) and obj.held_by_color == nil and obj.getGUID() ~= lastDrawnTile_GUID then
+            local dX = params.x - obj.getPosition().x
+            local dZ = params.z - obj.getPosition().z
+            if dX<rad and dX>-rad and dZ<rad and dZ>-rad then
+                if params.isRiver then
+                    riverHandleObjectDestroyed(obj)
+                else
+                    finalTile_GUID = obj.getGUID()
                 end
+                return true
             end
         end
     end
+    return false
 end
 
 
@@ -356,6 +369,16 @@ function onObjectDrop(player, droppedObject)
                 Timer.create({identifier=droppedObject.getGUID() .. os.clock(), function_name='spamUnlock', function_owner=nil, parameters=nil, delay=SPAM_DELAY})
             end
         end
+    elseif droppedObject.getVar('figureName') == 'Bridge' and controlPanelSettings['BCnBBridges'] and not BCnBIsPlacedBridgePiece(droppedObject) then
+        dropLock = false
+        if droppedObject.getVar('owner') ~= activePlayers[currentPlayer] then
+            playerErrorMessage({"MESSAGE_BRIDGE_WRONG_OWNER"}, player)
+        elseif turnState ~= 'awaiting figure decision' then
+            allErrorMessage({"MESSAGE_BRIDGE_NOT_ALLOWED", {'{s1}', turnState}}, player)
+        else
+            dropLock = true
+            Timer.create({identifier=droppedObject.getGUID() .. os.clock(), function_name='BCnBCheckBridgePlacement', function_owner=nil, parameters={time=lastDroppedTime}, delay=FIGURE_PLACEMENT_DELAY})
+        end
     elseif droppedObject.getVar('figureName') == 'Fairy' then
         if turnState == 'awaiting figure decision' then
             Timer.create({identifier=droppedObject.getGUID() .. os.clock(), function_name='checkFigurePlacement', function_owner=nil, parameters={time=lastDroppedTime}, delay=FIGURE_PLACEMENT_DELAY})
@@ -414,11 +437,16 @@ function onObjectPickUp(player, pickedUpObject)
             lastPlacedTileX = nil
             lastPlacedTileZ = nil
             removeTile(xIndex, zIndex, pickedUpObject)
+            BCnBTileRemoved(pickedUpObject.getGUID())
             allGameMessage({"MESSAGE_TILE_REMOVED"}, NEUTRAL_COLOR)
             clearArbitraryButtons(true)
             turnState = 'awaiting tile placement'
             return stateHandler()
         end
+    end
+
+    if pickedUpObject.getVar('figureName') == 'Bridge' then
+        BCnBBridgePickedUp(pickedUpObject)
     end
 
     if showMarkers == 'Hints' or showMarkers == 'Both' and

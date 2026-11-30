@@ -238,7 +238,7 @@ function onHotseatButtonPressed(sPlayer, color_pressed, data_key, button_key)
         end
         Global.call('setControlPanelState', {key = 'BCnBNumBridges', value = newNumBridges})
         local newNumCastles = NUM_CASTLES_PER_PLAYER[numPlayers]
-        if newNumBridges ~= Global.call('getControlPanelState', {key = 'BCnBNumCastles'}) and Global.call('getControlPanelState', {key = 'BCnBCastles'}) then
+        if newNumCastles ~= Global.call('getControlPanelState', {key = 'BCnBNumCastles'}) and Global.call('getControlPanelState', {key = 'BCnBCastles'}) then
             allGameMessage({"MESSAGE_CASTLE_COUNT_CHANGED", {'{n1}', newNumCastles}}, NEUTRAL_COLOR, nil)
         end
         Global.call('setControlPanelState', {key = 'BCnBNumCastles', value = newNumCastles})

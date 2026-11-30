@@ -202,11 +202,22 @@ playerFigureSettings = {
         name = 'Bridge',
         figurepad_offset = {x = -10.15, z = 0.0},
         use_snap_points = true,
-        save_figurepad_location = false,
+        save_figurepad_location = true,
         num = 'BCnBNumBridges',
         color = {r = 120/255, g = 65/255, b = 0/255, a = 255/255},
-        object_params = {type = 'Custom_model', scale = {0.39, 0.48, 0.5}},
+        object_params = {type = 'Custom_model', scale = BCNB_BRIDGE_SCALE},
         custom_object_params = {type=1, material = 1, specular_intensity = 0.05, mesh = 'http://cloud-3.steamusercontent.com/ugc/1014939826507673310/37EDD668C0EDFAEFAAB4F9E9F825056726CFCD9C/', diffuse = 'http://cloud-3.steamusercontent.com/ugc/1014939826507578447/525851AB9D9905C66770E742F1F7280B44A44BC5/'}
+    },
+    ['BCnBCastles'] = {
+        name = 'Castle',
+        figurepad_offset = {x = -10.15, z = 1.0},
+        use_snap_points = false,
+        save_figurepad_location = true,
+        num = 'BCnBNumCastles',
+        color = {r = 1, g = 1, b = 1, a = 1},
+        object_params = {type = 'Custom_model', scale = {1.0, 1.0, 1.0}},
+        --the castle token model from the Bridges, Castles & Bazaars bag (ee8c46); generic type so tokens don't merge into stacks
+        custom_object_params = {type=0, material = 3, mesh = 'https://steamusercontent-a.akamaihd.net/ugc/1009311636238764475/51F1CEFDC087DA7C2A9888C80284B5A6C5C2A9C2/', diffuse = 'https://steamusercontent-a.akamaihd.net/ugc/1009311636238700288/81A74C2B8A6316A79EFB84B1F5924A1D1AF678BD/'}
     }
 }
 

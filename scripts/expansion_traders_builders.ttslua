@@ -57,7 +57,7 @@ function TnBReturnFigure(figure_obj)
         container = getObjectFromGUID(EXPANSION_BAGS['TnB'].contents['TnBClothTokenStack'].guid)
     else
         local targetPosition = {x = NEUTRAL_ITEMS_LOCATION.x, y = NEUTRAL_ITEMS_LOCATION.y, z = NEUTRAL_ITEMS_LOCATION.z}
-        allErrorMessage("Warning: Could not find target container for " .. figure_obj.getName() .. ". It is being moved to an arbitrary location.", activePlayers[currentPlayer])
+        allErrorMessage({"MESSAGE_FIGURE_NO_CONTAINER", {'{f1}', figure_obj.getName()}}, activePlayers[currentPlayer])
         figure_obj.setPositionSmooth(targetPosition, false, false)
         return
     end
@@ -171,7 +171,7 @@ function TnBCheckBuilderAwaitingAction(player)
     return false
 end
 
-function TnBIsValidBuilderLocation(newFigure, nameOfFeature)
+function TnBIsValidBuilderLocation(newFigure, nameOfFeature, verbose)
     if newFigure.getVar('figureName') == 'Builder' and nameOfFeature ~= 'Road' and nameOfFeature ~= 'City' then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_BUILDER"}, activePlayers[currentPlayer]) end
         return false
@@ -179,7 +179,7 @@ function TnBIsValidBuilderLocation(newFigure, nameOfFeature)
     return true
 end
 
-function TnBIsValidPigLocation(newFigure, nameOfFeature)
+function TnBIsValidPigLocation(newFigure, nameOfFeature, verbose)
     if newFigure.getVar('figureName') == 'Pig' and nameOfFeature ~= 'Field' then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_PIG"}, activePlayers[currentPlayer]) end
         return false
@@ -187,7 +187,7 @@ function TnBIsValidPigLocation(newFigure, nameOfFeature)
     return true
 end
 
-function TnBIsValidBuilderParent(newFigure, numFollowers)
+function TnBIsValidBuilderParent(newFigure, numFollowers, verbose)
     if newFigure.getVar('figureName') == 'Builder' and numFollowers == 0 then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_BUILDER_NO_PARENT"}, activePlayers[currentPlayer]) end
         return false
@@ -195,7 +195,7 @@ function TnBIsValidBuilderParent(newFigure, numFollowers)
     return true
 end
 
-function TnBIsValidPigParent(newFigure, numFollowers)
+function TnBIsValidPigParent(newFigure, numFollowers, verbose)
     if newFigure.getVar('figureName') == 'Pig' and numFollowers == 0 then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_PIG_NO_PARENT"}, activePlayers[currentPlayer]) end
         return false

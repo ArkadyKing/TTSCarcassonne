@@ -317,7 +317,7 @@ function getTileComponents(xIndex, zIndex, position, traversalLevels, traversalN
                             if traversalNum == 1 then
                                 traversedFeaturePositions[xIndex][zIndex][i+12] = 1
                                 if feature[1] == 'City-Field' then
-                                    if getTileFeatureName(tile, position) == 'Field' or (reverseCityTraversal and (getTileFeatureName(tile, position) == 'City' or getTileFeatureName(tile, octant) == 'Carcassonne')) then
+                                    if getTileFeatureName(tile, position) == 'Field' or (reverseCityTraversal and (getTileFeatureName(tile, position) == 'City' or getTileFeatureName(tile, position) == 'Carcassonne')) then
                                         for _, octant in ipairs(feature[2]) do
                                             if getTileFeatureName(tile, octant) == 'City' or getTileFeatureName(tile, octant) == 'Carcassonne' or (reverseCityTraversal and getTileFeatureName(tile, octant) == 'Field') then
                                                 if traversedGrid[xIndex][zIndex][octant] == nil or traversedGrid[xIndex][zIndex][octant] > traversalNum + 1 then
@@ -338,9 +338,7 @@ function getTileComponents(xIndex, zIndex, position, traversalLevels, traversalN
                                             --we don't really care if the feature is finished or not. In fact, we really don't need to traverse intersections at all, except for the removeTile method
                                         end
                                     end
-                                elseif feature[1] == 'Pennant' or feature[1] == 'Inn' or feature[1] == 'Cathedral' or
-                                    table.contains(TRADE_GOOD_TYPES, feature[1]) or
-                                    feature[1] == 'Pig-herd' or feature[1] == 'Sheep' then
+                                elseif feature[3] == nil then --same rule as addTile: Pennant, Inn, Cathedral, trade goods, Princess, ...
                                     table.insert(traversedSpecialFeatures, feature[1])
                                     --debugMessage(2, feature[1] .. " added to traversedSpecialFeatures")
                                 end

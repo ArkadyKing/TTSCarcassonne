@@ -82,7 +82,7 @@ function flierIsLastDroppedObject()
     return last
 end
 
-function flierIsValidFigureLocation(newFigure)
+function flierIsValidFigureLocation(newFigure, verbose)
     if not controlPanelSettings['FlierFlier'] then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_FLIER_DISABLED"}, activePlayers[currentPlayer]) end
         return false
@@ -246,6 +246,11 @@ function flierShowFeatureMarkers(newFigure)
 end
 
 --called when the flier die is rolled. Checks to make sure the last player to pick it up was the player eligible to roll
+--the flier die in saves made before v1.25 still calls the old name
+function onFlierDiceRolled(params)
+    return flierOnFlierDiceRolled(params)
+end
+
 function flierOnFlierDiceRolled(params)
     local player = params.sPlayer
     --Don't do anything if the player that rolled the die is not the current player

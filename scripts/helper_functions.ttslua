@@ -88,7 +88,7 @@ function playerErrorMessage(msg, target_color)
     if Player[target_color_owner].seated then
         broadcastToColor(msg, target_color_owner, ERROR_COLOR)
     else
-        broadcastToColor("You are seated in another player's hotseat and cannot play.", target_color, ERROR_COLOR)
+        broadcastToColor(translate("MESSAGE_HOTSEAT_CANNOT_PLAY"), target_color, ERROR_COLOR)
     end
 end
 
@@ -123,7 +123,7 @@ end
 --perform takeObject only if the object exists in the container
 function takeObjectSafe(container, params)
     if container == nil then
-        printToAll("Warning: Attempted to take object " .. params.guid .. " from a container but the container doesn't exist. It may have been deleted.", ERROR_COLOR)
+        printToAll(translate({"MESSAGE_CONTAINER_MISSING", {'{s1}', params.guid}}), ERROR_COLOR)
         return
     end
     if params.guid ~= nil then
@@ -135,7 +135,7 @@ function takeObjectSafe(container, params)
     else
         return container.takeObject(params)
     end
-    printToAll("Warning: Object " .. params.guid .. " not found in container. It may have already been removed.", ERROR_COLOR)
+    printToAll(translate({"MESSAGE_OBJECT_NOT_IN_CONTAINER", {'{s1}', params.guid}}), ERROR_COLOR)
 end
 
 --true if element is one of the elements of the table, otherwise false

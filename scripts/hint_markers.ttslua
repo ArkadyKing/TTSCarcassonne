@@ -399,11 +399,22 @@ function showLocationMarkers(newFigure, locationMarkers)
                             pitchRotation = 90
                         end
                     end
+                    local markerY = TABLE_SURFACE_Y + tileHeight + numTowers * TOWER_HEIGHT
+                    --a figure on a bridge stands on top of it, in the middle of the tile (Bridges, Castles & Bazaars)
+                    local bridgeHeight = BCnBBridgeMarkerHeight(xIndex, zIndex, featureMapPosition)
+                    if bridgeHeight ~= nil and newFigure.getVar('figureName') ~= 'Barn' then
+                        x, z = 0, 0
+                        markerY = bridgeHeight
+                    end
                     local params = {}
                     params.type = "Custom_model"
-                    params.position = {(x * TILE_SPACING) + (xIndex * TILE_SPACING) - MIDDLE_OFFSET.x, TABLE_SURFACE_Y + tileHeight + numTowers * TOWER_HEIGHT, (z * TILE_SPACING) + (zIndex * TILE_SPACING) - MIDDLE_OFFSET.z}
+                    params.position = {(x * TILE_SPACING) + (xIndex * TILE_SPACING) - MIDDLE_OFFSET.x, markerY, (z * TILE_SPACING) + (zIndex * TILE_SPACING) - MIDDLE_OFFSET.z}
                     params.scale = newFigure.getScale()
-                    params.rotation = {pitchRotation, getPositionYawRotation(featureMapPosition, 180), 0}
+                    local yawRotation = getPositionYawRotation(featureMapPosition, 180)
+                    if newFigure.getVar('figureName') ~= 'Barn' then
+                        yawRotation = BCnBFigureYaw(xIndex, zIndex, featureMapPosition, yawRotation)
+                    end
+                    params.rotation = {pitchRotation, yawRotation, 0}
                     params.callback_owner = Global
                     params.callback = "identifyFeature"
                     params.sound = false

@@ -151,10 +151,10 @@ function HaSAddSheepToFieldCoroutine()
                             else
                                 Timer.create({identifier=shepherd.getGUID() .. os.clock(), function_name='progressState', function_owner=nil, parameters=nil, delay=1.0})
                             end
-                            return
+                            return 1
                         else
                             allErrorMessage("MESSAGE_SHEPHERD_ERROR_NO_SHEEP_BAG_DRAWING")
-                            return
+                            return 1
                         end
                     end
                 end
@@ -163,6 +163,7 @@ function HaSAddSheepToFieldCoroutine()
     end
     gameNotification({"MESSAGE_SHEPHERD_FIELD_FULL"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
     HaSAddSheepToShepherd(shepherd)
+    return 1
 end
 
 function HaSAddSheepToTile(shep)
@@ -223,10 +224,10 @@ function HaSAddSheepToTileCoroutine()
                         else
                             Timer.create({identifier=shepherd.getGUID() .. os.clock(), function_name='progressState', function_owner=nil, parameters=nil, delay=1.0})
                         end
-                        return
+                        return 1
                     else
                         allErrorMessage("MESSAGE_SHEPHERD_ERROR_NO_SHEEP_BAG_DRAWING")
-                        return
+                        return 1
                     end
                 end
             end
@@ -234,6 +235,7 @@ function HaSAddSheepToTileCoroutine()
     end
     gameNotification({"MESSAGE_SHEPHERD_FIELD_FULL"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
     HaSAddSheepToShepherd(shepherd)
+    return 1
 end
 
 --if there is no room to add a sheep to a field, it will be placed on the shepherd's head
@@ -337,7 +339,7 @@ function HaSScoreFlockCoroutine()
             HaSReturnShepherds()
         end
     else
-        allErrorMessage("MESSAGE_SHEPHERD_ERROR_NO_SHEEP_BAG")
+        allErrorMessage("MESSAGE_SHEPHERD_ERROR_NO_SHEEP_BAG_RETURNING")
         nextState('next')
     end
     return 1
@@ -378,7 +380,7 @@ function HaSReturnShepherdsCoroutine()
             figure_obj.setPositionSmooth({x = figurePad.getPosition().x + x, y = figurePad.getPosition().y + 1, z = figurePad.getPosition().z + z}, false, false)
             figure_obj.setRotationSmooth({x=0, y=figurePad.getRotation().y, z=0})
         else
-            allErrorMessage("Warning: " .. figure_obj.getName() .. " doesn't have a home and must be returned manually", activePlayers[currentPlayer])
+            allErrorMessage({"MESSAGE_FIGURE_NO_HOME", {'{f1}', figure_obj.getName()}}, activePlayers[currentPlayer])
         end
         coroutine.yield(0)
     end

@@ -100,6 +100,9 @@ function endTurn()
                 end
             end
 
+            --Bridges, Castles & Bazaars: the auction and the bazaar round decide who plays next
+            if BCnBEndTurn() then return end
+
             --Next player's turn
             currentPlayer = currentPlayer + 1
             if currentPlayer > #activePlayers then
@@ -255,6 +258,7 @@ function initializeScoreSummary()
         KnRBInitializeScoreSummary(scoreSummary[player_color])
         goldInitializeScoreSummary(scoreSummary[player_color])
         towerInitializeScoreSummary(scoreSummary[player_color])
+        BCnBInitializeScoreSummary(scoreSummary[player_color])
         if pigIsEnabled() then
             scoreSummary[player_color]['Wheel'] = 0
         end
@@ -273,8 +277,8 @@ function scorePoints(player, feature, points, individual)
     earnedPointsThisTile[player] = earnedPointsThisTile[player] + points
     scoreSummary[player][feature] = scoreSummary[player][feature] + points
     if individual then
+        if scoreSummary[player]['Individual Points'] ~= nil then
             scoreSummary[player]['Individual Points'] = scoreSummary[player]['Individual Points'] + points
-            if scoreSummary[player]['Individual Points'] ~= nil then
         end
     else
         if scoreSummary[player]['Shared Points'] ~= nil then
@@ -285,7 +289,7 @@ function scorePoints(player, feature, points, individual)
     if scoreCounter ~= nil then
         scoreCounter.Counter.setValue(scoreCounter.Counter.getValue() + points)
     else
-        allErrorMessage("Error adding score to " .. figure.getVar('owner') .. "'s counter")
+        allErrorMessage("Error adding score to " .. player .. "'s counter")
     end
     printScoreToNotes()
 end
@@ -328,6 +332,16 @@ function printScoreToNotes()
     Notes.setNotes(scoreBoard)
 end
 
+--maps a scoreSummary key to the localization key used to display it
+function scoreSummaryFieldName(key)
+    if key == 'Field' then return 'Farms'
+    elseif key == 'Road' then return 'Roads'
+    elseif key == 'City' then return 'Cities'
+    elseif key == 'Cloister' then return 'Cloisters'
+    end
+    return key
+end
+
 function printScoreSummaryButton(object, sPlayer)
     printedPlayers = {}
     local playerNum = 1
@@ -351,17 +365,11 @@ function printScoreSummaryButton(object, sPlayer)
             printToColor(translate({"#{n1} - {n2} points - {c1} - {p1}", {'{n1}', rank}, {'{n2}', highscore}, {'{c1}', color}, {'{p1}', steam_name}}), sPlayer, player_color_tints[color])
             local accountedPoints = 0
             for key, score in pairs(scoreSummary[color]) do
-                local featureName = key
-                if key == 'Field' then featureName = 'Farms'
-                elseif key == 'Road' then featureName = 'Roads'
-                elseif key == 'City' then featureName = 'Cities'
-                elseif key == 'Cloister' then featureName = 'Cloisters'
-                end
-                printToColor("  " .. translate(featureName) .. ": " .. score, sPlayer, player_color_tints[color])
+                printToColor("  " .. translate(scoreSummaryFieldName(key)) .. ": " .. score, sPlayer, player_color_tints[color])
                 accountedPoints = accountedPoints + score
             end
             if accountedPoints ~= highscore then
-                printToColor("  unaccounted points: " .. highscore - accountedPoints, sPlayer, player_color_tints[color])
+                printToColor("  " .. translate({"MESSAGE_SCORE_SUMMARY_UNACCOUNTED", {'{n1}', highscore - accountedPoints}}), sPlayer, player_color_tints[color])
             end
         else
             break
@@ -910,7 +918,7 @@ function retrieveAbbotButton(object, sPlayer)
             end
         end
     end
-    allErrorMessage("Error: The abbot is currently on an invalid feature. Abbots can only be placed on gardens and cloisters.", activePlayers[currentPlayer])
+    allErrorMessage({"MESSAGE_ABBOT_INVALID_FEATURE"}, activePlayers[currentPlayer])
 end
 
 function returnFollowerButton(object, sPlayer)
@@ -931,7 +939,7 @@ end
 function removeDependentFigures(object)
     local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(object)
     if not tileGridOccupied(xIndex, zIndex) then
-      allErrorMessage("ERROR: No tile detected at this figure. Was it moved? You may need to manually recover from this.", activePlayers[currentPlayer])
+      allErrorMessage({"MESSAGE_NO_TILE_AT_FIGURE"}, activePlayers[currentPlayer])
       return
     end
     local closestTilePosition = findClosestTilePosition(xIndex, zIndex, xPosition, zPosition)
@@ -1011,7 +1019,7 @@ function scoreFeatures()
     local gameover = not gameIsActive()
     local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
     for _, obj in ipairs(objs) do
-        if table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) or (gameover and obj.getVar('figureName') == 'Barn') then
+        if (table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) or (gameover and obj.getVar('figureName') == 'Barn')) and not BCnBIsCastleFigure(obj) then
             if not table.contains(followersScored, obj) then
                 local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(obj)
                 if tileGridOccupied(xIndex, zIndex) then
@@ -1040,6 +1048,10 @@ function scoreFeatures()
                         if activeFigures[featureNum] ~= nil then
                             featureFollowers = activeFigures[featureNum].followers
                             featureSpecialFigures = activeFigures[featureNum].specialFigures
+                        end
+                        --a completed small city may become a castle instead (Bridges, Castles & Bazaars)
+                        if featureComplete and not gameover and BCnBOfferCastle(featureNum, featureFollowers) then
+                            return
                         end
 
                         local followerCounts = {}
@@ -1275,7 +1287,8 @@ function scoreFeatures()
                                             if containsPigHerd and #featureFollowers > 0 then -- CAR pg 67 ref 194
                                                 scoreMultiplier = scoreMultiplier + 1
                                             end
-                                            playerScore = score * scoreMultiplier
+                                            --castles are worth 1 point more than a city (Bridges, Castles & Bazaars)
+                                            playerScore = score * scoreMultiplier + BCnBCastlesInField(featureNum)
                                         end
                                         allGameMessage({"MESSAGE_SCORE", {'{p1}', getPlayerOwnerName(player)}, {'{n1}', playerScore}, {'{f1}', translate(nameOfFeature)}}, player_color_tints[player]) -- .. " with a strength of " .. value .. " followers", player_color_tints[player])
                                         statsScoredFeatures(player, nameOfFeature, featureComplete, featureFollowers, featureSpecialFigures, featureList[featureNum].specialFeatures, playerScore, numElements)
@@ -1413,16 +1426,16 @@ function scoreFeatures()
 
         for playerIndex, player in ipairs(activePlayers) do
             local scoreCounter = getObjectFromGUID(score_counter_guids[player])
-            local statsMessage = getPlayerOwnerName(player) .. ": " .. scoreCounter.Counter.getValue() .. " points \n"
+            local statsMessage = translate({"MESSAGE_STATS_TOTAL_POINTS", {'{p1}', getPlayerOwnerName(player)}, {'{n1}', scoreCounter.Counter.getValue()}}) .. "\n"
             for field, value in pairs(scoreSummary[player]) do
                 local valuePercentage = ""
                 if scoreCounter.Counter.getValue() > 0 then
                     valuePercentage = string.format(" (%d%%)", (value / scoreCounter.Counter.getValue())*100)
                 end
-                statsMessage = statsMessage .. field .. ": " .. value .. valuePercentage .. "\n"
+                statsMessage = statsMessage .. translate(scoreSummaryFieldName(field)) .. ": " .. value .. valuePercentage .. "\n"
             end
             for field, value in pairs(additionalPlayerStats[player]) do
-                statsMessage = statsMessage .. field .. ": " .. value .. "\n"
+                statsMessage = statsMessage .. translate(field) .. ": " .. value .. "\n"
             end
 
             allGameMessage(statsMessage, player_color_tints[player])
@@ -1596,7 +1609,7 @@ function returnFiguresCoroutine()
                 figure_obj.setPositionSmooth({x = figurePad.getPosition().x + x, y = figurePad.getPosition().y + 1, z = figurePad.getPosition().z + z}, false, false)
                 figure_obj.setRotationSmooth({x=0, y=figurePad.getRotation().y, z=0})
             else
-                allErrorMessage("Warning: " .. figure_obj.getName() .. " doesn't have a home and must be returned manually", activePlayers[currentPlayer])
+                allErrorMessage({"MESSAGE_FIGURE_NO_HOME", {'{f1}', figure_obj.getName()}}, activePlayers[currentPlayer])
             end
         end
         coroutine.yield(0)
@@ -1686,6 +1699,9 @@ function getFigureTileLocation(figure)
     local zPosition = (figure.getPosition().z + MIDDLE_OFFSET.z) / TILE_SPACING
     xPosition = xPosition - xIndex
     zPosition = zPosition - zIndex
+    --height of the figure, used by findClosestPosition/findClosestTilePosition (called right after this) to tell
+    --a figure standing on a bridge from one under it (Bridges, Castles & Bazaars)
+    lastFigureTileLocationY = figure.getPosition().y
     return xIndex, zIndex, xPosition, zPosition
 end
 
@@ -1694,6 +1710,10 @@ function findClosestTilePosition(xIndex, zIndex, xPosition, zPosition)
     --debugMessage(3, "finding closest feature for object at x:" .. xPosition .. " z:" .. zPosition .. " for rotation:" .. rotation)
     local tileRotation = tileGrid[xIndex][zIndex].rotation
     local rotatedXPosition, rotatedZPosition = rotateCoordinates(xPosition, zPosition, ((tileRotation + TILE_STANDARD_ROTATION - 1) % 4) + 1)
+
+    --a follower standing on a bridge is on the bridge's road, not on the feature under it (Bridges, Castles & Bazaars)
+    local bridgePosition = BCnBBridgePositionAt(tileGrid[xIndex][zIndex].tile_guid, rotatedXPosition, rotatedZPosition)
+    if bridgePosition ~= nil then return bridgePosition end
 
     local position = 1
     local closestPosition = 1
@@ -1742,6 +1762,10 @@ end
 --  int: 1-4 for quadrants, 5-12 for octants, 13.. for additional features
 function findClosestPosition(xIndex, zIndex, xPosition, zPosition)
     --debugMessage(3, "finding closest feature for object at x:" .. xPosition .. " z:" .. zPosition .. " for rotation:" .. rotation)
+
+    --a follower standing on a bridge is on the bridge's road, not on the feature under it (Bridges, Castles & Bazaars)
+    local bridgePosition = BCnBBridgeFeatureMapPositionAt(xIndex, zIndex, xPosition, zPosition)
+    if bridgePosition ~= nil then return bridgePosition end
 
     local position = 1
     local closestPosition = 1

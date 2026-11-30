@@ -130,7 +130,7 @@ function PnDFairyShowHighlights(newFigure)
 end
 
 
-function PnDDragonIsValidLocation(newFigure, xIndex, zIndex, player)
+function PnDDragonIsValidLocation(newFigure, xIndex, zIndex, player, verbose)
     local dragon = getObjectFromGUID(dragon_GUID)
     if controlPanelSettings['PnDDragon'] and dragon ~= nil and newFigure.getVar('figureName') ~= 'Barn' and (table.contains(FOLLOWER_TYPES, newFigure.getVar('figureName')) or table.contains(SPECIAL_FIGURE_TYPES, newFigure.getVar('figureName'))) then
         local dragonXIndex, dragonZIndex, _, _ = getFigureTileLocation(dragon)
@@ -167,6 +167,18 @@ function PnDIsDragonOnTile(XIndex, ZIndex)
     return false
 end
 
+--true if the tile shows a dragon
+function PnDTileHasDragon(specialFeatures)
+    if specialFeatures ~= nil then
+        for _, specialFeature in ipairs(specialFeatures) do
+            if specialFeature[1] == "Dragon" then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 function PnDIsDragonAwake(specialFeatures)
     if specialFeatures ~= nil then
         for _, specialFeature in ipairs(specialFeatures) do
@@ -192,7 +204,7 @@ function PnDMoveDragonToTile(xIndex, zIndex)
     dragon.setPositionSmooth({xDestination, 1.5, zDestination})
     local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
     for _, object in ipairs(objs) do
-        if object.getVar('figureName') ~= 'Barn' and (table.contains(FOLLOWER_TYPES, object.getVar('figureName')) or table.contains(SPECIAL_FIGURE_TYPES, object.getVar('figureName')) or table.contains(SHEEP_TOKEN_TYPES, object.getVar('tokenName'))) then
+        if object.getVar('figureName') ~= 'Barn' and (table.contains(FOLLOWER_TYPES, object.getVar('figureName')) or table.contains(SPECIAL_FIGURE_TYPES, object.getVar('figureName')) or table.contains(SHEEP_TOKEN_TYPES, object.getVar('tokenName'))) and not BCnBIsCastleFigure(object) then
             local objectXIndex, objectZIndex, xPosition, zPosition = getFigureTileLocation(object)
             if xIndex == objectXIndex and
                zIndex == objectZIndex then
@@ -202,7 +214,7 @@ function PnDMoveDragonToTile(xIndex, zIndex)
                        allGameMessage({"MESSAGE_DRAGON_SHEEP_EAT_MESSAGE", {'{n1}', object.getDescription()}, {'{f1}', object.getName()}}, NEUTRAL_COLOR)
                        sheepTileBag.putObject(object)
                    else
-                       allErrorMessage({"MESSAGE_SHEPHERD_ERROR_NO_SHEEP_BAG"})
+                       allErrorMessage({"MESSAGE_SHEPHERD_ERROR_NO_SHEEP_BAG_RETURNING"})
                    end
                else
                     local tile = getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid)
@@ -246,25 +258,25 @@ local function PnDMoveDragonDirection(i)
     end
 end
 
-local function PnDMoveDragonDownButton(object, sPlayer)
+function PnDMoveDragonDownButton(object, sPlayer)
     if checkGameButtonPrivileges(sPlayer) then
         PnDMoveDragonDirection(1)
     end
 end
 
-local function PnDMoveDragonLeftButton(object, sPlayer)
+function PnDMoveDragonLeftButton(object, sPlayer)
     if checkGameButtonPrivileges(sPlayer) then
         PnDMoveDragonDirection(2)
     end
 end
 
-local function PnDMoveDragonUpButton(object, sPlayer)
+function PnDMoveDragonUpButton(object, sPlayer)
     if checkGameButtonPrivileges(sPlayer) then
         PnDMoveDragonDirection(3)
     end
 end
 
-local function PnDMoveDragonRightButton(object, sPlayer)
+function PnDMoveDragonRightButton(object, sPlayer)
     if checkGameButtonPrivileges(sPlayer) then
         PnDMoveDragonDirection(4)
     end
@@ -354,7 +366,9 @@ function PnDCheckTileForDragon(xIndex, zIndex)
         return true
     end
 
-    allGameMessage({"MESSAGE_DRAGON_TILE_PLAYED_BEFORE_AWAKENED"}, NEUTRAL_COLOR)
+    if PnDTileHasDragon(newTileData.specialFeatures) then
+        allGameMessage({"MESSAGE_DRAGON_TILE_PLAYED_BEFORE_AWAKENED"}, NEUTRAL_COLOR)
+    end
     return false
 end
 

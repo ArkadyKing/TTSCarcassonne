@@ -501,7 +501,7 @@ function removeTile(xIndex, zIndex, removedTile)
                         table.insert(specialFeatures, specialFeature)
                     end
                 end
-                featureList[newFeatureIndex].specialFeatures = traversedSpecialFeatures
+                featureList[newFeatureIndex].specialFeatures = specialFeatures
                 featureList[newFeatureIndex].numOpenings = numOpenings
                 featureList[newFeatureIndex].openingCoords = traversedOpeningCoords
                 if nameOfFeature ~= 'Field' then

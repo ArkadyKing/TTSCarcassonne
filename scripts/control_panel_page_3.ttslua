@@ -71,7 +71,7 @@ function initializeControlPanelPage()
 --Count, King, and Robber
     initializeAllCheckbox(COLUMN_1, ROW_2, 'CKnRAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
     initializeCheckbox(COLUMN_2, ROW_2, 'KnRBTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 5}}))
-    initializeCheckbox(COLUMN_3, ROW_2, 'StartingTileCoC', translate("The City of Carcassonne starting tiles. Whenever you place a tile that scores points for others, you can store a follower here. These followers can be snuck into features after they are finished, but before they are scored."))
+    initializeCheckbox(COLUMN_3, ROW_2, 'StartingTileCoC', translate("TOOLTIP_CITY_OF_CARCASSONNE"))
     initializeCheckbox(COLUMN_4, ROW_2, 'KnRBKing', translate("TOOLTIP_KING"))
     initializeCheckbox(COLUMN_5, ROW_2, 'KnRBRobber', translate("TOOLTIP_ROBBER_BARON"))
     initializeCheckbox(COLUMN_6, ROW_2, 'CultTiles', translate("TOOLTIP_SHRINE"))
@@ -85,16 +85,17 @@ function initializeControlPanelPage()
     -- initializeCheckbox(COLUMN_6, ROW_3, 'CatapultCatch', nil)
 
 --Bridges, Castles, and Bazaars
-    -- initializeAllCheckbox(COLUMN_1, ROW_4, 'BCnBAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
+    initializeAllCheckbox(COLUMN_1, ROW_4, 'BCnBAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
     initializeCheckbox(COLUMN_2, ROW_4, 'BCnBTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 12}}))
 
-    -- --Bridges
-    -- initializeCounter('BCnBBridges', COLUMN_3, BUTTON_HEIGHT, ROW_4, "TOOLTIP_BRIDGES", 'BCnBNumBridges')
+    --Bridges
+    initializeCounter('BCnBBridges', COLUMN_3, BUTTON_HEIGHT, ROW_4, "TOOLTIP_BRIDGES", 'BCnBNumBridges')
 
-    -- --Castles
-    -- initializeCounter('BCnBCastles', COLUMN_4, BUTTON_HEIGHT, ROW_4, "TOOLTIP_CASTLES", 'BCnBNumCastles')
-    -- initializeCheckbox(COLUMN_4, ROW_4, 'BCnBCastles', nil)
-    -- initializeCheckbox(COLUMN_5, ROW_4, 'BCnBBazaars', nil)
+    --Castles
+    initializeCounter('BCnBCastles', COLUMN_4, BUTTON_HEIGHT, ROW_4, "TOOLTIP_CASTLES", 'BCnBNumCastles')
+
+    --Bazaars
+    initializeCheckbox(COLUMN_5, ROW_4, 'BCnBBazaars', translate("TOOLTIP_BAZAARS"))
 
 --Hills & Sheep
     initializeAllCheckbox(COLUMN_1, ROW_5, 'HnSAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
@@ -139,6 +140,10 @@ function localizeUI(language)
         --ControlPanelPageLabel
         self.UI.setAttribute("NextPageLabel", "width", 310)
     end
+    if language == 'ru-RU' then
+        self.UI.setAttribute("CatapultSeductionLabel", "fontSize", 50)
+        self.UI.setAttribute("HnSVineyardsLabel", "fontSize", 50)
+    end
 end
 
 function onAllButtonToggle(sPlayer, key)
@@ -165,10 +170,11 @@ function onAllButtonToggle(sPlayer, key)
     end
     local allChecked = true
     for _, key in ipairs(buttonGroup) do
-        if key == 'BCnBBridges' then
-            setCheckboxCounter('BCnBBridges', 'BCnBNumBridges')
-        elseif key == 'BCnBCastles' then
-            setCheckboxCounter('BCnBCastles', 'BCnBNumCastles')
+        if key == 'BCnBBridges' or key == 'BCnBCastles' then
+            --setCheckboxCounter flips the state, so only call it when the counter differs from the target value
+            if Global.call('getControlPanelState', {key = key}) ~= value then
+                setCheckboxCounter(key, key == 'BCnBBridges' and 'BCnBNumBridges' or 'BCnBNumCastles')
+            end
         else
             local valid = true
             --Don't allow starting CityOfCarcassonne tile to be selected with all if there is
@@ -240,7 +246,7 @@ function onCultTilesToggle(Object, sPlayer)
 end
 
 function onCatapultAllToggle(Object, sPlayer)
-    printToColor("The Catapult is not yet implemented", sPlayer, ERROR_COLOR)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
     --onAllButtonToggle(sPlayer, 'CatapultAll')
 end
 
@@ -249,28 +255,27 @@ function onCatapultTilesToggle(Object, sPlayer)
 end
 
 function onCatapultKnockOutToggle(Object, sPlayer)
-    printToColor("The Catapult is not yet implemented", sPlayer, ERROR_COLOR)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
     --onCheckboxToggle(sPlayer, 'CatapultKnockOut', AllCheckboxButtonGroups)
 end
 
 function onCatapultSeductionToggle(Object, sPlayer)
-    printToColor("The Catapult is not yet implemented", sPlayer, ERROR_COLOR)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
     --onCheckboxToggle(sPlayer, 'CatapultSeduction', AllCheckboxButtonGroups)
 end
 
 function onCatapultTargetToggle(Object, sPlayer)
-    printToColor("The Catapult is not yet implemented", sPlayer, ERROR_COLOR)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
     --onCheckboxToggle(sPlayer, 'CatapultTarget', AllCheckboxButtonGroups)
 end
 
 function onCatapultCatchToggle(Object, sPlayer)
-    printToColor("The Catapult is not yet implemented", sPlayer, ERROR_COLOR)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
     --onCheckboxToggle(sPlayer, 'CatapultCatch', AllCheckboxButtonGroups)
 end
 
 function onBCnBAllToggle(Object, sPlayer)
-    printToColor("Bridges, Castles, and Bazaars is not yet implemented", sPlayer, ERROR_COLOR)
-    --onAllButtonToggle(sPlayer, 'BCnBAll')
+    onAllButtonToggle(sPlayer, 'BCnBAll')
 end
 
 function onBCnBTilesToggle(Object, sPlayer)
@@ -294,7 +299,7 @@ function onBCnBCastlesDecr(Object, sPlayer)
 end
 
 function onBCnBCastlesIncr(Object, sPlayer)
-    onCounterIncr(sPlayer, 'BCnBCastles', 'BCnBNumCastles', 12, NUM_BRIDGES_PER_PLAYER[numPlayers] + 1, "MESSAGE_CASTLE_COUNT_WARNING")
+    onCounterIncr(sPlayer, 'BCnBCastles', 'BCnBNumCastles', 12, NUM_CASTLES_PER_PLAYER[numPlayers] + 1, "MESSAGE_CASTLE_COUNT_WARNING")
 end
 
 function onBCnBCastlesToggle(Object, sPlayer)
@@ -302,8 +307,7 @@ function onBCnBCastlesToggle(Object, sPlayer)
 end
 
 function onBCnBBazaarsToggle(Object, sPlayer)
-    printToColor("Bridges, Castles, and Bazaars is not yet implemented", sPlayer, ERROR_COLOR)
-    --onCheckboxToggle(sPlayer, 'BCnBBazaars', AllCheckboxButtonGroups)
+    onCheckboxToggle(sPlayer, 'BCnBBazaars', AllCheckboxButtonGroups)
 end
 
 function onHnSAllToggle(Object, sPlayer)
@@ -335,9 +339,9 @@ function onPlayerChangedColor(player)
         end
     end
     if Global.call('getControlPanelState', {key = 'BCnBBridges'}) then
-        self.editButton({index = btnIDs[getCheckboxButtonKey('TowerTowers')], label = '' .. NUM_BRIDGES_PER_PLAYER[numPlayers]})
+        self.editButton({index = btnIDs[getCheckboxButtonKey('BCnBBridges')], label = '' .. NUM_BRIDGES_PER_PLAYER[numPlayers]})
     end
     if Global.call('getControlPanelState', {key = 'BCnBCastles'}) then
-        self.editButton({index = btnIDs[getCheckboxButtonKey('TowerTowers')], label = '' .. NUM_CASTLES_PER_PLAYER[numPlayers]})
+        self.editButton({index = btnIDs[getCheckboxButtonKey('BCnBCastles')], label = '' .. NUM_CASTLES_PER_PLAYER[numPlayers]})
     end
 end

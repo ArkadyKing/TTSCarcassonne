@@ -658,10 +658,11 @@ globalTileData = {
 }
 
 function getTileDataForTile(tile)
+    local tileData
     if tile.getVar("tileDataId") ~= nil then
-        return globalTileData[tile.getVar("tileDataId")]
+        tileData = globalTileData[tile.getVar("tileDataId")]
     else
-        return {
+        tileData = {
             symmetry = tile.getVar("symmetry"),
             ignoredFeatures = tile.getTable("ignoredFeatures"),
             isStartingPiece = tile.getVar("isStartingPiece"),
@@ -671,4 +672,6 @@ function getTileDataForTile(tile)
             specialFeatures = tile.getTable("specialFeatures")
         }
     end
+    --a bridge (Bridges, Castles & Bazaars) turns two field edges of the tile into a road
+    return BCnBApplyBridge(tile, tileData)
 end

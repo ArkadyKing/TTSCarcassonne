@@ -67,7 +67,7 @@ function checkFigurePlacement(params)
             return nextState('placed flier')
         end
         if newFigure.getVar('figureName') == 'Tower' then
-            towerFigurePlacement(xIndex, zIndex, closestFeatureMapPosition)
+            towerFigurePlacement(newFigure, xIndex, zIndex, closestFeatureMapPosition)
             return nextState('placed tower')
         end
         if nameOfFeature == 'Tower Foundation' then
@@ -196,6 +196,7 @@ function checkFigurePlacement(params)
         yawRotation = newFigure.getRotation().y
     else
         yawRotation = getPositionYawRotation(closestFeatureMapPosition, newFigure.getRotation().y)
+        yawRotation = BCnBFigureYaw(xIndex, zIndex, closestFeatureMapPosition, yawRotation)
     end
 
     if table.contains(MEEPLE_TYPES, newFigure.getVar('figureName')) and nameOfFeature == 'Field' then
@@ -257,7 +258,13 @@ function checkTile(params)
         local tileRotation = math.floor(yRotation + 0.5)
         if tileRotation == 0 then tileRotation = 4 end
         --debugMessage(2, "piece rotation: " .. tileRotation .. " piece indexes: x: " .. xIndex .. " z: " .. zIndex)
-        if isValidTileLocation(newTile, tileRotation, xIndex, zIndex, true) then
+        --during the bazaar round the bought tile has to be played (Bridges, Castles & Bazaars)
+        local bazaarTile = BCnBBazaarTileToPlay()
+        if bazaarTile ~= nil and bazaarTile ~= newTile.getGUID() then
+            allErrorMessage({"MESSAGE_BAZAAR_WRONG_TILE"}, activePlayers[currentPlayer])
+            return
+        end
+        if isValidTileLocation(newTile, tileRotation, xIndex, zIndex, not controlPanelSettings['BCnBBridges']) or BCnBPlaceRequiredBridge(newTile, tileRotation, xIndex, zIndex) then
             newTile.setPosition({xIndex * TILE_SPACING - MIDDLE_OFFSET.x, TABLE_SURFACE_Y, zIndex * TILE_SPACING - MIDDLE_OFFSET.z})
             newTile.setRotation({0, tileRotation * 90, 0})
 
@@ -420,7 +427,7 @@ function isValidFigureLocation(newFigure, xIndex, zIndex, featureMapPosition, fe
             return
         end
     end
-    if not PnDDragonIsValidLocation(newFigure, xIndex, zIndex, activePlayers[currentPlayer]) then
+    if not PnDDragonIsValidLocation(newFigure, xIndex, zIndex, activePlayers[currentPlayer], verbose) then
         return false
     end
     if nameOfFeature == 'River' then
@@ -432,7 +439,7 @@ function isValidFigureLocation(newFigure, xIndex, zIndex, featureMapPosition, fe
         return false
     end
     if string.sub(nameOfFeature,1,6) == 'Flier-' then
-        return flierIsValidFigureLocation(newFigure)
+        return flierIsValidFigureLocation(newFigure, verbose)
     end
     if nameOfFeature == 'Tower Foundation' then
         if not table.contains(MEEPLE_TYPES, newFigure.getVar('figureName')) and newFigure.getVar('figureName') ~= 'Tower' then
@@ -492,10 +499,10 @@ function isValidFigureLocation(newFigure, xIndex, zIndex, featureMapPosition, fe
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_GARDEN"}, activePlayers[currentPlayer]) end
         return false
     end
-    if not TnBIsValidBuilderLocation(newFigure, nameOfFeature) then
+    if not TnBIsValidBuilderLocation(newFigure, nameOfFeature, verbose) then
         return false
     end
-    if not TnBIsValidPigLocation(newFigure, nameOfFeature) then
+    if not TnBIsValidPigLocation(newFigure, nameOfFeature, verbose) then
         return false
     end
     if newFigure.getVar('figureName') == 'Mayor' and nameOfFeature ~= 'City' then
@@ -550,10 +557,10 @@ function isValidFigureLocation(newFigure, xIndex, zIndex, featureMapPosition, fe
             end
         end
     end
-    if not TnBIsValidBuilderParent(newFigure, numCurrentPlayerFollowers) then
+    if not TnBIsValidBuilderParent(newFigure, numCurrentPlayerFollowers, verbose) then
         return false
     end
-    if not TnBIsValidPigParent(newFigure, numCurrentPlayerFollowers) then
+    if not TnBIsValidPigParent(newFigure, numCurrentPlayerFollowers, verbose) then
         return false
     end
     if (table.contains(FOLLOWER_TYPES, newFigure.getVar('figureName')) and numFollowers == 0 and numBarns == 0) or

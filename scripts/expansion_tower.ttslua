@@ -16,7 +16,7 @@ end
 function towerInitializeAdditionalPlayerStats(player)
 end
 
-function towerFigurePlacement(xIndex, zIndex, closestFeatureMapPosition)
+function towerFigurePlacement(newFigure, xIndex, zIndex, closestFeatureMapPosition)
     numberActiveTowers = 0
     towerX = xIndex
     towerZ = zIndex
@@ -68,7 +68,7 @@ function towerPromptTowerCapture()
     local hasFollower = false
     capturableFollowers = {}
     for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
-        if table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) then
+        if table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) and not BCnBIsCastleFigure(obj) then
             local xIndex, zIndex, _, _ = getFigureTileLocation(obj)
 			if tileGridOccupied(xIndex, zIndex) then
                 if (xIndex == towerX and zIndex <= towerZ + towerRange and zIndex >= towerZ - towerRange) or (zIndex == towerZ and xIndex <= towerX + towerRange and xIndex >= towerX - towerRange) then

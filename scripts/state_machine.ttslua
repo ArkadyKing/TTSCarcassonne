@@ -197,8 +197,12 @@ stateMachine = {
         ['placed figure'] = 'prompt moving from carcassonne'
     },
     ['score features'] = {
-        ['next'] = 'post scoring events',
+        ['next'] = 'score castles',
         ['figures returned'] = 'score features'
+    },
+    ['score castles'] = {
+        ['next'] = 'post scoring events',
+        ['figures returned'] = 'score castles'
     },
     ['post scoring events'] = {
         ['next'] = 'reward gold'
@@ -224,6 +228,8 @@ stateMachine = {
     ['check for extra builder turn'] = {
         ['has builder'] = 'awaiting tile placement',
         ['no builder'] = 'end turn'
+    },
+    ['bazaar auction'] = { --Bridges, Castles & Bazaars: entered and left by expansion_bcb, which returns to 'check for extra builder turn' after the bazaar round
     },
     ['end turn'] = {
         ['next'] = 'begin turn'
@@ -280,6 +286,7 @@ function playerStateHandler()
         --if a builder allowed a player to place another tile, the turnState will return here
         --reset magic portal here so that the builder tile will not be restricted from using the portal: https://github.com/DinnerBuffet/TTSCarcassonne/issues/7
         PnDSetAlreadyUsedMagicPortal(false)
+        BCnBBeginTilePlacement()
         earnedPointsThisTile = {}
         return
     elseif turnState == 'check added tile features' then
@@ -289,6 +296,7 @@ function playerStateHandler()
         currentPlayerAbbot = nil
         HaSShepherdClearAddedTileFeature()
         TnBBuilderClearAddedTileFeature()
+        BCnBCheckAddedTileForBazaar()
         return nextState('next')
     elseif turnState == 'check added tile special figure extension' then
         checkAddedTileSpecialFigureExtensions()
@@ -479,6 +487,8 @@ function playerStateHandler()
         currentMiniTurn = nil
         PnDHighlightIllegalDragonTiles(false)
         return scoreFeatures()
+    elseif turnState == 'score castles' then
+        return BCnBScoreCastles()
     elseif turnState == 'post scoring events' then
         return nextState('next')
     elseif turnState == 'reward gold' then
@@ -501,6 +511,7 @@ function playerStateHandler()
             return nextState('not eligible')
         end
     elseif turnState == 'check for extra builder turn' then
+        if BCnBStartBazaar() then return end
         CoCLockCount()
         clearArbitraryButtons(true)
         if TnBCheckBuilderAwaitingAction(activePlayers[currentPlayer]) then
@@ -508,6 +519,8 @@ function playerStateHandler()
         else
             return nextState('no builder')
         end
+    elseif turnState == 'bazaar auction' then
+        return BCnBShowAuction()
     elseif turnState == 'end turn' then
         return endTurn()
     elseif turnState == 'game over - prompt moving from carcassonne' then

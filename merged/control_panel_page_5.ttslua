@@ -1,0 +1,455 @@
+----#include !\TTSCarcassonne\scripts\control_panel_page_5
+----#include !\TTSCarcassonne\scripts\control_panel_common
+-- Button IDs:
+btnIDs = {}
+index = 0
+
+BUTTON_HEIGHT = 0.15
+LABEL_SEPARATION = 1.1
+
+PLAYER_COLORS = {'Green', 'Purple', 'White', 'Blue', 'Red', 'Pink'}
+
+WHITE_COLOR = {r=1,g=1,b=1}
+NEUTRAL_COLOR = {r=0.5,g=0.5,b=0.5}
+ERROR_COLOR = {r=1,g=0,b=0}
+
+NUM_TOWERS_PER_PLAYER = {[0] = 10, [1] = 10, [2] = 10, [3] = 9, [4] = 7, [5] = 6, [6] = 5}
+NUM_BRIDGES_PER_PLAYER = {[0] = 3, [1] = 3, [2] = 3, [3] = 3, [4] = 3, [5] = 2, [6] = 2}
+NUM_CASTLES_PER_PLAYER = {[0] = 3, [1] = 3, [2] = 3, [3] = 3, [4] = 3, [5] = 2, [6] = 2}
+
+-- List all of the incompatible starting tiles.  River tile sets can be combined, but
+-- all others are required to be unique
+incompatibleStartingCombinations = {
+    ['StartingTileBase'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
+                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileSchool', 'StartingTileWindRoses'},
+                            label="LABEL_BASE_STARTING_TILE"},
+    ['StartingTileRiver'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
+                            label="LABEL_THE_RIVER"},
+    ['StartingTileRiverII'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
+                            label="LABEL_THE_RIVER_II"},
+    ['StartingTileRiverBB5'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
+                            label="LABEL_THE_RIVER_BIG_BOX_5"},
+    ['StartingTileCoC'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
+                            label="LABEL_CITY_OF_CARCASSONNE"},
+    ['StartingTileWoF'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
+                           label="LABEL_WHEEL_OF_FORTUNE"},
+    ['StartingTileSchool'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
+                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
+                           label="LABEL_SCHOOL"},
+    ['StartingTileWindRoses'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
+                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileSchool'},
+                           label="LABEL_WIND_ROSES"}
+}
+
+button_parameters = {}
+button_parameters.function_owner = self
+button_parameters.rotation = {0.0, 180.0, 0.0}
+button_parameters.width = 480
+button_parameters.height = 480
+button_parameters.font_size = 300
+
+function getCheckboxButtonKey(key)
+    return 'btn' .. key .. 'Toggle'
+end
+
+function getCheckboxClickFunction(key)
+    return 'on' .. key .. 'Toggle'
+end
+
+--For checkboxes that don't have a corresponding "all" checkbox
+function onSingleCheckboxToggle(sPlayer, data_key)
+    if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
+    local button_key = getCheckboxButtonKey(data_key)
+    if Global.call('getControlPanelState', {key = data_key}) then
+        Global.call('setControlPanelState', {key = data_key, value = false})
+        self.editButton({index = btnIDs[button_key], label = ''})
+    else
+        Global.call('setControlPanelState', {key = data_key, value = true})
+        self.editButton({index = btnIDs[button_key], label = 'X'})
+    end
+end
+
+function onCheckboxToggle(sPlayer, data_key, allCheckboxButtonGroups)
+    onSingleCheckboxToggle(sPlayer, data_key)
+    checkAllCheckboxes(allCheckboxButtonGroups)
+end
+
+function onStartingTileCheckboxToggle(sPlayer, key, incompatible_message, allCheckboxButtonGroups)
+    if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
+    if not Global.call('getControlPanelState', {key = key}) and not isCompatibleStartingTile(key) then
+        printToColor(translate(incompatible_message), sPlayer, ERROR_COLOR)
+    else
+        onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+    end
+end
+
+function checkAllCheckboxes(allCheckboxButtonGroups)
+  for key, buttonGroup in pairs(allCheckboxButtonGroups) do
+      local allChecked = true
+      for _, keyGroup in ipairs(buttonGroup) do
+          if not Global.call('getControlPanelState', {key = keyGroup}) then
+              allChecked = false
+          end
+      end
+
+      if allChecked then
+          self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = 'X'})
+      else
+          self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = ''})
+      end
+  end
+end
+
+--Create a single checkbox
+function initializeCheckbox(x, z, key, tooltip)
+    button_parameters.color = WHITE_COLOR
+    if Global.call('getControlPanelState', {key = key}) then
+        button_parameters.label = 'X'
+    else
+        button_parameters.label = ''
+    end
+    button_parameters.tooltip = tooltip
+    button_parameters.click_function = getCheckboxClickFunction(key)
+    button_parameters.position = {x, BUTTON_HEIGHT, z}
+    self.createButton( button_parameters )
+    btnIDs[getCheckboxButtonKey(key)] = index
+    index = index + 1
+end
+
+--Create a checkbox that controls multiple checkboxes (for a single expansion set)
+function initializeAllCheckbox(x, z, key, description, allCheckboxButtonGroups)
+    local buttonGroup = allCheckboxButtonGroups[key]
+    if buttonGroup == nil then
+      return
+    end
+    local allChecked = true
+    for _, setting_key in ipairs(buttonGroup) do
+        if not Global.call('getControlPanelState', {key = setting_key}) then
+            allChecked = false
+        end
+    end
+
+    if allChecked then
+        button_parameters.label = 'X'
+    else
+        button_parameters.label = ''
+    end
+    button_parameters.tooltip = description
+    button_parameters.click_function = getCheckboxClickFunction(key)
+    button_parameters.position = {x, BUTTON_HEIGHT, z}
+    self.createButton( button_parameters )
+    btnIDs[getCheckboxButtonKey(key)] = index
+    index = index + 1
+end
+
+--Initialize a configuration option that involves incrementing and decrementing a counter valuw
+function initializeCounter(key, column_pos, button_height, row_pos, key_tooltip, num_value_key)
+
+  button_parameters.click_function = "on" .. key .. "Decr"
+  button_parameters.label = '-'
+  button_parameters.tooltip = ''
+  button_parameters.position = {column_pos + 1, button_height, row_pos}
+  self.createButton( button_parameters )
+  btnIDs["btn" .. key .. "Decr"] = index
+  index = index + 1
+
+  button_parameters.click_function = getCheckboxClickFunction(key)
+  button_parameters.position = {column_pos, button_height, row_pos}
+  button_parameters.tooltip = translate(key_tooltip)
+  if Global.call('getControlPanelState', {key = key}) then
+      button_parameters.label = '' .. (Global.call('getControlPanelState', {key = num_value_key}) or 0)
+  else
+      button_parameters.label = '0'
+  end
+  self.createButton( button_parameters )
+  btnIDs[getCheckboxButtonKey(key)] = index
+  index = index + 1
+
+  button_parameters.click_function = "on" .. key .. "Incr"
+  button_parameters.label = '+'
+  button_parameters.tooltip = ''
+  button_parameters.position = {column_pos - 1, button_height, row_pos}
+  self.createButton( button_parameters )
+  btnIDs["btn" .. key .. "Incr"] = index
+  index = index + 1
+end
+
+function onCounterDecr(sPlayer, key, num_value_key, min_value, warning_threshold, warning_message)
+    if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
+    local counter_value = Global.call('getControlPanelState', {key = num_value_key}) or 0
+    counter_value = counter_value - 1
+    if counter_value < min_value then
+      counter_value = min_value
+    end
+    if counter_value == warning_threshold then
+      printToColor(translate(warning_message), sPlayer, ERROR_COLOR)
+    end
+    Global.call('setControlPanelState', {key = num_value_key, value = counter_value})
+    self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = '' .. counter_value})
+end
+
+function onCounterIncr(sPlayer, key, num_value_key, max_value, warning_threshold, warning_message)
+    if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
+    local counter_value = Global.call('getControlPanelState', {key = num_value_key}) or 0
+    counter_value = counter_value + 1
+    if counter_value > max_value then
+       counter_value = max_value
+    end
+    if counter_value == warning_threshold then
+      printToColor(translate(warning_message), sPlayer, ERROR_COLOR)
+    end
+    Global.call('setControlPanelState', {key = num_value_key, value = counter_value})
+    self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = '' .. counter_value})
+end
+
+function onCounterToggle(sPlayer, key, num_value_key, warning_message, allCheckboxButtonGroups)
+
+    if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
+    if Global.call('getControlPanelState', {key = key}) then
+        Global.call('setControlPanelState', {key = key, value = false})
+        self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = '0'})
+        if (warning_message ~= nil) then
+          printToColor(translate(warning_message), sPlayer, ERROR_COLOR)
+        end
+    else
+        Global.call('setControlPanelState', {key = key, value = true})
+        self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = '' .. (Global.call('getControlPanelState', {key = num_value_key}) or 0)})
+    end
+    checkAllCheckboxes(allCheckboxButtonGroups)
+end
+
+function setCheckboxCounter(key, num_value_key)
+    if Global.call('getControlPanelState', {key = key}) then
+        Global.call('setControlPanelState', {key = key, value = false})
+        self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = '0'})
+    else
+        Global.call('setControlPanelState', {key = key, value = true})
+        self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = '' .. (Global.call('getControlPanelState', {key = num_value_key}) or 0)})
+    end
+end
+
+--will print a message to all players and to the log
+function allGameMessage(msg, rgb, target_player)
+    if type(msg) == 'table' then
+      msg = translate(msg)
+    end
+    if target_player == nil then
+        printToAll(msg, rgb)
+    else
+        for _, player in ipairs(getSeatedPlayers()) do
+            if player == target_player then
+                broadcastToColor(msg, player, rgb)
+            else
+                printToColor(msg, player, rgb)
+            end
+        end
+    end
+end
+
+-- determine if the provided key (starting tile) is compatible with the currently enabled starting tile(s)
+function isCompatibleStartingTile(key)
+
+    -- if it's not a starting tile, it's compatible
+    if incompatibleStartingCombinations[key] == nil then
+      return true
+    end
+
+    for starting_key, data in pairs(incompatibleStartingCombinations) do
+      --Check if the starting tile is enabled
+      if Global.call('getControlPanelState', {key = starting_key}) then
+        for _, incompatible_key in ipairs(data.incompatibleList) do
+          if incompatible_key == key then
+            return false
+          end
+        end
+      end
+    end
+
+    return true
+end
+
+--true if element is one of the elements of the table, otherwise false
+--if element is a table, then checks if an identical table is in the table
+function table.contains(table, element)
+    if type(element) == 'table' then
+        for _, subtable in pairs(table) do
+            local allMatch = true
+            for key, value in pairs(subtable) do
+                if value ~= element[key] then
+                    allMatch = false
+                end
+            end
+            if allMatch then return true end
+        end
+    else
+        for _, value in pairs(table) do
+            if value == element then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function translate(params)
+    return Global.call('translate', params)
+end
+
+function stringToBracketedHex(color)
+    local rgb = stringColorToRGB(color)
+    if rgb ~= nil then
+        return "[" .. string.format("%x%x%x", rgb.r*255,rgb.g*255,rgb.b*255) .. "]"
+    else
+        return ""
+    end
+end
+----#include !\TTSCarcassonne\scripts\control_panel_common
+
+local EXPANSION_LABEL_SEPARATION = LABEL_SEPARATION + 1.3
+local CATEGORY = 8.6
+local ROW_1 = 6.0
+local ROW_SPACING = 2.8
+local COLUMN_1 = 6.75
+local COLUMN_SPACING = 3.4
+
+function onLoad()
+    Timer.create({identifier='' .. os.clock(), function_name='initializeControlPanelPage', function_owner=nil, parameters=nil, delay=0.0001})
+end
+
+function initializeControlPanelPage()
+    localizeUI(Global.call('getControlPanelState', {key = 'currentLanguage'}))
+    self.UI.setAttribute("MicroExpansionsLabel", "text", translate("LABEL_MICRO_EXPANSIONS"))
+
+    self.UI.setAttribute("BesiegersLabel", "text", translate("Besiegers"))
+    self.UI.setAttribute("CastlesInGermanyLabel", "text", translate("Castles\nIn Germany"))
+    self.UI.setAttribute("CatharsLabel", "text", translate("Cathars"))
+    self.UI.setAttribute("CropCirclesILabel", "text", translate("Crop Circles I"))
+    self.UI.setAttribute("CropCirclesIILabel", "text", translate("Crop Circles II"))
+
+    self.UI.setAttribute("DarmstadtLabel", "text", translate("Darmstadt"))
+    self.UI.setAttribute("FestivalLabel", "text", translate("Festival"))
+    self.UI.setAttribute("GamesQuarterlyLabel", "text", translate("Games\nQuarterly"))
+    self.UI.setAttribute("HalflingsILabel", "text", translate("Halflings I"))
+    self.UI.setAttribute("HalflingsIILabel", "text", translate("Halflings II"))
+
+    self.UI.setAttribute("LaPorxadaLabel", "text", translate("La Porxada"))
+    self.UI.setAttribute("LittleBuildingsLabel", "text", translate("Little Buildings"))
+    self.UI.setAttribute("MiGLabel", "text", translate("Monasteries\nin Germany"))
+    self.UI.setAttribute("MiNBLabel", "text", translate("Monasteries\nin Netherlands\n& Belgium"))
+    self.UI.setAttribute("PhantomsLabel", "text", translate("Phantoms"))
+
+    self.UI.setAttribute("PlagueLabel", "text", translate("Plague"))
+    self.UI.setAttribute("SiegeLabel", "text", translate("Siege"))
+    self.UI.setAttribute("SpielPromoLabel", "text", translate("Spiel Promo"))
+    self.UI.setAttribute("TunnelLabel", "text", translate("Tunnel"))
+    self.UI.setAttribute("RussianPromoLabel", "text", translate("We go to\nCarcassonne"))
+
+    self.UI.setAttribute("PreviousPageLabel", "text", translate("LABEL_PREVIOUS_PAGE"))
+    self.UI.setAttribute("NextPageLabel", "text", translate("LABEL_NEXT_PAGE"))
+
+    -- initializeCheckbox(COLUMN_1, ROW_1, 'BesiegersTiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1, 'CiGTiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1, 'CatharsTiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, ROW_1, 'CropCirclesITiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 4, ROW_1, 'CropCirclesIITiles', "")
+    -- initializeCheckbox(COLUMN_1, ROW_1 - ROW_SPACING, 'DarmstadtTiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1 - ROW_SPACING, 'FestivalTiles', "")
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1 - ROW_SPACING, 'GamesQuarterlyTiles', translate("TOOLTIP_GAMES_QUARTERLY"))
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, ROW_1 - ROW_SPACING, 'HalflingsITiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 4, ROW_1 - ROW_SPACING, 'HalflingsIITiles', "")
+    -- initializeCheckbox(COLUMN_1, ROW_1 - ROW_SPACING * 2, 'LaPorxadaTiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1 - ROW_SPACING * 2, 'LittleBuildings', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1 - ROW_SPACING * 2, 'MiGTiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, ROW_1 - ROW_SPACING * 2, 'MiNBTiles', "")
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 4, ROW_1 - ROW_SPACING * 2, 'Phantoms', translate("TOOLTIP_PHANTOMS"))
+    -- initializeCheckbox(COLUMN_1, ROW_1 - ROW_SPACING * 3, 'Plague', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1 - ROW_SPACING * 3, 'SiegeTiles', "")
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1 - ROW_SPACING * 3, 'SpielPromoTiles', translate("TOOLTIP_SPIEL_PROMO"))
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, ROW_1 - ROW_SPACING * 3, 'Tunnel', "")
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 4, ROW_1 - ROW_SPACING * 3, 'RussianPromoTiles', translate("TOOLTIP_WE_GO_TO_CARCASSONNE"))
+end
+
+function localizeUI(language)
+    if language == 'nl-NL' then
+        --ControlPanelPageLabel
+        self.UI.setAttribute("NextPageLabel", "width", 310)
+    end
+end
+
+
+function onBesiegersTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'BesiegersTiles')
+end
+
+function onCiGTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'CiGTiles')
+end
+
+function onCatharsTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'CatharsTiles')
+end
+
+function onCropCirclesITilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'CropCirclesITiles')
+end
+
+function onCropCirclesIITilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'CropCirclesIITiles')
+end
+
+function onDarmstadtTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'DarmstadtTiles')
+end
+
+function onFestivalTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'FestivalTiles')
+end
+
+function onGamesQuarterlyTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'GamesQuarterlyTiles')
+end
+
+function onHalflingsITilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'HalflingsITiles')
+end
+
+function onHalflingsIITilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'HalflingsIITiles')
+end
+
+function onLaPorxadaTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'LaPorxadaTiles')
+end
+
+function onLittleBuildingsToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'LittleBuildings')
+end
+
+function onMiGTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'MiGTiles')
+end
+
+function onMiNBTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'MiNBTiles')
+end
+
+function onPhantomsToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'Phantoms')
+end
+
+function onSiegeTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'SiegeTiles')
+end
+
+function onSpielPromoTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'SpielPromoTiles')
+end
+
+function onTunnelToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'Tunnel')
+end
+
+function onRussianPromoTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'RussianPromoTiles')
+end
+----#include !\TTSCarcassonne\scripts\control_panel_page_5

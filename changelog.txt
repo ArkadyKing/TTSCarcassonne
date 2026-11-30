@@ -1,3 +1,15 @@
+v1.25 20261125
+[*]Added the Bridges, Castles & Bazaars expansion: bridges, castles and bazaar auctions, with its own options on control panel page 3. The AI can use castles and take part in auctions.
+[*]Each expansion now lives in its own script module (based on the restructuring by Michael Mann (mmann78), 2021-2022).
+[*]The River is placed automatically; the main stack stays locked until the river is finished.
+[*]Added School starting tiles and an Abbot option on the control panel.
+[*]Added end-of-game statistics, including shared scoring and vineyards.
+[*]The Princess & the Dragon: the "dragon has not yet awakened" message now appears only for dragon tiles.
+[*]The Tower: active towers and ransom are no longer reset on every autosave. The Tower controls on the control panel no longer cause an error when no players are seated.
+[*]Control panel counters respect their minimum values and warn when over the limit. The Bridges and Castles counters update the Tower button.
+[*]The AI can place river tiles again.
+[*]The last tile of the stack is found reliably.
+
 v1.24 20260319
 [*]Fixed TTS v14.2 issues
 [*]LuaGameObjectScript -> LuaObject

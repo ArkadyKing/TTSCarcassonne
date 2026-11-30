@@ -25,13 +25,13 @@ function initializeControlPanelPage()
     self.UI.setAttribute("TowerExpansionLabel", "text", translate("The Tower"))
     self.UI.setAttribute("TowerNerfTowersLabel", "text", translate("LABEL_REDUCE_TOWER_RANGE"))
 
-    self.UI.setAttribute("RiverHouseRulesLabel", "text", translate("The River"))
+    self.UI.setAttribute("RiverHouseRulesLabel", "text", translate("LABEL_THE_RIVER"))
     self.UI.setAttribute("RiverMixAllLabel", "text", translate("LABEL_RIVER_MIX_TILES"))
     self.UI.setAttribute("RiverAllowUTurnsLabel", "text", translate("LABEL_RIVER_ALLOW_U_TURNS"))
     self.UI.setAttribute("RiverAllowUnconnectedLabel", "text", translate("LABEL_RIVER_ALLOW_UNCONNECTED"))
     self.UI.setAttribute("RIIDisablePigherdLabel", "text", translate("LABEL_DISABLE_PIG_HERD"))
 
-    self.UI.setAttribute("CoCHouseRulesLabel", "text", translate("City of Carcassonne"))
+    self.UI.setAttribute("CoCHouseRulesLabel", "text", translate("LABEL_CITY_OF_CARCASSONNE"))
     self.UI.setAttribute("CoCNoCountLabel", "text", translate("LABEL_DISABLE_COUNT"))
 
     self.UI.setAttribute("PreviousPageLabel", "text", translate("LABEL_PREVIOUS_PAGE"))
@@ -77,6 +77,12 @@ function localizeUI(language)
         self.UI.setAttribute("CoCNoCountLabel", "fontSize", 40)
         --ControlPanelPageLabel
         self.UI.setAttribute("NextPageLabel", "width", 310)
+    end
+    if language == 'ru-RU' then
+        self.UI.setAttribute("BaseNerfSmallCityLabel", "fontSize", 42)
+        self.UI.setAttribute("TowerNerfTowersLabel", "fontSize", 40)
+        self.UI.setAttribute("RiverMixAllLabel", "fontSize", 40)
+        self.UI.setAttribute("RIIDisablePigherdLabel", "fontSize", 48)
     end
 end
 

@@ -219,13 +219,17 @@ end
 --Restore any saved data from stats
 function statsLoadData(saved_data)
     additionalPlayerStats = saved_data.additionalPlayerStats
+    if additionalPlayerStats == nil and activePlayers ~= nil then
+        --saves made before v1.25 have no per-player stats
+        statsInitializeAdditionalPlayerStats()
+    end
     if saved_data.globalStats ~= nil then
         globalStats = saved_data.globalStats
     else
         --done for backwards compatibility
         statsInitializeGlobalStats()
-        globalStats["LongestRoad"].numTiles = saved_data.longestRoad
-        globalStats["LargestCity"].numTiles = saved_data.largestCity
+        globalStats["LongestRoad"].numTiles = saved_data.longestRoad or 0
+        globalStats["LargestCity"].numTiles = saved_data.largestCity or 0
     end
 end
 
