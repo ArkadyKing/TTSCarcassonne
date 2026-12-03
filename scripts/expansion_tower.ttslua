@@ -1,12 +1,19 @@
 --Encapsulate the behavior of the Tower expansion (Tower)
 
+-- private functions
+local towerCreateRansomButtons, towerExchangePrisoners, towerGetPrisoners, towerInitializeAdditionalPlayerStats, towerPromptTowerCapture
+
 local numberActiveTowers = 0
 local towerX = nil
 local towerZ = nil
 local hasRansomedPrisoner = false
+--followers the tower placed this turn can capture (guids)
+local capturableFollowers = {}
+--the followers of the current player held by the player whose follower was just captured
+local prisonersOfOtherPlayer = {}
 
 --Scoring data specific to expansion
-function towerInitializeScoreSummary(player)
+local function towerInitializeScoreSummary(player)
     if controlPanelSettings['TowerTowers'] then
         player['Ransom'] = 0
     end
@@ -43,7 +50,7 @@ function towerFigurePlacement(newFigure, xIndex, zIndex, closestFeatureMapPositi
     newFigure.setRotation({0, yawRotation, 0})
 end
 
-function towerBeginTurn()
+local function towerBeginTurn()
     --ransoming a prisoner can only be done once per turn. No second ransom is allowed due to drawing an extra tile for the builder (CAR 136)
     hasRansomedPrisoner = false
 
@@ -68,7 +75,7 @@ function towerPromptTowerCapture()
     local hasFollower = false
     capturableFollowers = {}
     for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
-        if table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) and not BCnBIsCastleFigure(obj) then
+        if table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) and not anyHook('isOffBoardFigure', obj) then
             local xIndex, zIndex, _, _ = getFigureTileLocation(obj)
 			if tileGridOccupied(xIndex, zIndex) then
                 if (xIndex == towerX and zIndex <= towerZ + towerRange and zIndex >= towerZ - towerRange) or (zIndex == towerZ and xIndex <= towerX + towerRange and xIndex >= towerX - towerRange) then
@@ -240,81 +247,73 @@ function towerExchangePrisoners()
 end
 
 
-function towerShowMarkers(newFigure)
-    getActiveFigures()
-    local locationMarkers = {}
-    locationMarkers[lastPlacedTileX] = {}
-    locationMarkers[lastPlacedTileX][lastPlacedTileZ] = {}
-    local featuresToMark = table.shallow_copy(featureList)
-    local positionsToVisit = {}
-
-    lastFrameTime = os.clock()
-    allGameMessage(({"MESSAGE_HINTS_TOWER_CALCULATING"}), NEUTRAL_COLOR)
-
-    for x, tileColumn in pairs(tileGrid) do
-        for z, tileLocation in pairs(tileColumn) do
-            local positionsToVisit = {}
-            local tileData = getTileDataForTile(getObjectFromGUID(tileLocation.tile_guid))
-            local specialFeatures = tileData.specialFeatures
-            if specialFeatures ~= nil then
-                for specialFeatureNum, specialFeature in pairs(specialFeatures) do
-                    if specialFeature[1] == 'Tower Foundation' then
-                        table.insert(positionsToVisit, specialFeatureNum+12)
-                    end
-                end
-            end
-
-            --since only specialFeatures are used, and since special feature positions are treated the same in the
-            --context of both featureMapPositions and tilePositions, they can be used interchangably here
-            for _, featureMapPosition in ipairs(positionsToVisit) do
-                local featureNum = getFeatureNumAt(x, z, featureMapPosition)
-
-                if featureNum ~= nil and featuresToMark[featureNum] ~= nil then
-                    if isValidFigureLocation(newFigure, x, z, featureMapPosition, featureNum, false) then
-                        setOrUpdateLocationMarker(locationMarkers, x, z, featureMapPosition, 0)
-                        featuresToMark[featureNum] = nil
-                    end
-                end
-                if os.clock() - lastFrameTime > FRAME_TIME then
-                    lastFrameTime = lastFrameTime + FRAME_TIME
-                    coroutine.yield(0)
-                end
-                --if the turnState already changed or the figure is no longer being held by the time all of the positions have been calculated, don't show the hints
-                if turnState ~= 'awaiting figure decision' or newFigure.held_by_color == nil then
-                    return 1
-                end
-            end
+--the prisoner exchange: the current player chose which of their followers comes back
+function returnFollowerButton(object, sPlayer)
+    if checkGameButtonPrivileges(sPlayer) then
+        --although we later remove these buttons, there is a slight delay during the figure removal, so we remove them now
+        clearArbitraryButtons(true)
+        for _, prisoner in ipairs(prisonersOfOtherPlayer) do
+            prisoner.clearButtons()
         end
-    end
 
-    for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
-        if obj.getVar('figureName') == 'Tower' then
-            local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(obj)
-            if locationMarkers[xIndex] ~= nil and locationMarkers[xIndex][zIndex] ~= nil then
-                local closestFeatureMapPosition = findClosestPosition(xIndex, zIndex, xPosition, zPosition)
-                if locationMarkers[xIndex][zIndex][closestFeatureMapPosition] ~= nil then
-                    setOrUpdateLocationMarker(locationMarkers, xIndex, zIndex, closestFeatureMapPosition, 1)
-                end
-            end
-        end
+        table.insert(removedFigures, {guid=object.getGUID(), winner=false})
+        allGameMessage({"MESSAGE_TOWER_EXCHANGE", {'{c1}', object.getDescription()}, {'{f1}', object.getName()}}, player_color_tints[object.getVar('owner')])
+        return nextState('return followers')
     end
-
-    showLocationMarkers(newFigure, locationMarkers)
-    return 1
 end
 
---Restore any saved data from tower expansion
-function towerLoadData(saved_data)
+addHook('loadData', function(saved_data)
     numberActiveTowers = saved_data.numberActiveTowers
     towerX = saved_data.towerX
     towerZ = saved_data.towerZ
     hasRansomedPrisoner = saved_data.hasRansomedPrisoner
-end
-
---Save data from tower expansion
-function towerSaveData(saved_data)
+end)
+addHook('saveData', function(saved_data)
     saved_data.numberActiveTowers = numberActiveTowers
     saved_data.towerX = towerX
     saved_data.towerZ = towerZ
     saved_data.hasRansomedPrisoner = hasRansomedPrisoner
+end)
+addHook('initializeScoreSummary', towerInitializeScoreSummary)
+addHook('beginTurn', towerBeginTurn)
+addHook('gameResumed', towerCreateRansomButtons)
+--prisoners keep their ransom buttons
+addHook('collectButtonKeepers', function(keepers)
+    for _, prisoners in pairs(towerGetPrisoners()) do
+        for _, prisoner in ipairs(prisoners) do
+            keepers[prisoner] = true
+        end
+    end
+end)
+
+onState('prompt tower capture', function()
+    clearFigureOptions()
+    capturableFollowers = {}
+    if not towerPromptTowerCapture() then
+        return nextState('skip capture')
+    end
+end)
+
+local function towerReturnFigures()
+    return returnFigures()
 end
+onState('tower - return follower', towerReturnFigures)
+onState('tower capture - return exchanged prisoners', towerReturnFigures)
+
+onState('tower capture - delay', function()
+    Timer.create({identifier=os.clock(), function_name='progressState', function_owner=nil, parameters=nil, delay=FIGURE_CAPTURE_DELAY})
+end)
+
+onState('tower capture - exchange prisoners', function()
+    local numPrisoners = towerExchangePrisoners()
+    if numPrisoners == 0 then
+        return nextState('next')
+    elseif numPrisoners == 1 then
+        return nextState('return followers')
+    end
+end)
+
+onState('tower capture - recreate buttons', function()
+    towerCreateRansomButtons()
+    return nextState('next')
+end)

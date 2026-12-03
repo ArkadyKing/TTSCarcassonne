@@ -68,3 +68,7 @@ Linked Features with no coordinates: **'Pennant'**, **'Inn'**, **'Cathedral'**, 
 Unlinked Features of the tile: **'Volcano'**, **'Dragon'**, **'Hill'**
 
 **'Garden'** - specifies the location of a garden. Links are not used for this feature.
+
+### (optional) notSemicircularCity
+
+boolean ( ie. notSemicircularCity = true ) The city segment on this tile is not semicircular (witch-hat, triangular, squarish, with a city bridge...). A small city that includes this tile cannot be turned into a castle (Bridges, Castles & Bazaars).

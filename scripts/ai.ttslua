@@ -9,6 +9,9 @@
 --the "score" of that move
 --------------------------------------------------------------------------------
 
+-- private functions
+local AIAddTileOdds, AICalculateActiveScores, AICalculateActiveScoresEasy, AICalculateBaselineScoresEasy, AICalculateCurrentPlayerScoreBenefit, AICalculateFeatureJoinPercentage, AICalculateFeatureJoinPercentages, AICalculateFeatureScoreEasy, AICalculateLocationOdds, AICalculateLocationScoreEasy, AICalculateTileLocationScore, AIChooseTileLocation, AIDrawTile, AIGetUnusedTileData, AIMakeTileUnavailable, AIMemorizeCards, AIMoveFigureToLocation, AIMoveTileToLocation, AIRecalculateOdds, AIRemoveTileOdds, AIStateHandler, AITileAdded, AITileBuried, AITileRemoved, dealInFrontOfHand, setPositionFromHandSmooth
+
 --COSMETIC CONSTS
 AI_DRAW_TILE_TIME = 1.0 --time delay to allow the drawn tile to travel to the AI player's hand
 AI_ANIMATIONS_ENABLED = false --will move pieces smoothly if true, otherwise the pieces will instantly move
@@ -24,6 +27,7 @@ UNFINISHED_TRADE_TOKEN_VALUE = 1.0 --Extra value provided by having a trade toke
 SHEPHERD_EXTEND_VALUE = 1.5 --Extra value provided by adding to a feature with a shepherd
 SHEPHERD_DRAW_TOKEN_THRESHOLD = 0.0 --An extra token will be drawn if the calculated value is worth more than this. Otherwise, the flock will be scored.
 BUILDER_EXTRA_TURN_VALUE = 1.0 --Extra value provided by adding to a feature with a builder
+AI_ABBOT_BONUS = 0.5 --Extra value for using the abbot instead of a follower on a cloister (it does not take a follower from the supply and can be retrieved)
 
 --EASY MODE CONSTS
 OPEN_FEATURE_PENALTY = 0.30 --score penalty to apply for each open end of this feature, to provide incentive for easier features to complete
@@ -72,11 +76,7 @@ function AIStateHandler()
             -- if itemRemoved then
             --     gameNotification("River is already finished. Removing additional tiles.", NEUTRAL_COLOR, activePlayers[currentPlayer])
             -- end
-            forkTile_GUID = nil
-            riverBodyTiles_GUID = nil
-            finalRiverTile_GUID = nil
-            springTile_GUID = nil
-            lakeTile_GUID = nil
+            riverForgetTiles()
             -- local tileStack = getObjectFromGUID(tileStack_GUID)
             -- if tileStack ~= nil then
             --     tileStack.setLock(false)
@@ -88,6 +88,8 @@ function AIStateHandler()
         local bazaarTile = BCnBBazaarTileToPlay()
         if bazaarTile ~= nil then aiCurrentTile_GUID = bazaarTile end
         startLuaCoroutine(self, 'AIDrawTileAndChooseTileLocation')
+    elseif turnState == 'awaiting magic figure placement' then
+        return MnWAIPlace()
     elseif turnState == 'place gold on tile' then
         gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Goldmines")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         goldAddGoldToTile(lastPlacedTileX, lastPlacedTileZ)
@@ -96,7 +98,10 @@ function AIStateHandler()
         gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Goldmines")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
         return goldDisplayButtons()
     elseif turnState == 'awaiting figure decision' then
-        if aiHighestScorePos == nil then
+        if anyHook('figurePlacementForbidden') then
+            gameNotification({"MESSAGE_FIGURE_PLACEMENT_FORBIDDEN"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+            return nextState('skip figure')
+        elseif aiHighestScorePos == nil then
             gameNotification({"MESSAGE_AI_SKIPPING_FIGURE"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
             return nextState('skip figure')
         else
@@ -111,7 +116,7 @@ function AIStateHandler()
         --gameNotification("MESSAGE_FLIER_PROMPT", NEUTRAL_COLOR, activePlayers[currentPlayer])
         return
     elseif turnState == 'post figure event - prompt shepherd' then
-        if shepherdAwaitingAction ~= nil then
+        if HaSAwaitingShepherd() ~= nil then
             startLuaCoroutine(self, 'AIChooseShepherdAction')
         else
             return nextState('next')
@@ -143,14 +148,9 @@ function AIStateHandler()
 end
 
 function AIInitializeMetadata()
-    local tileStack = getObjectFromGUID(tileStack_GUID)
-    tilesRemaining = 0
-    if tileStack ~= nil then
-        tilesRemaining = tileStack.getQuantity()
-    elseif finalTile_GUID ~= nil then
-        tilesRemaining = 1
-    end
-    if aiCurrentTile_GUID ~= nil and finalTile_GUID ~= aiCurrentTile_GUID then --tile had already been drawn from the stack. Add one to it.
+    local tileStack = tileSupplyDeck()
+    tilesRemaining = tileSupplyCount()
+    if aiCurrentTile_GUID ~= nil and not tileSupplyIsFinalTile(aiCurrentTile_GUID) then --tile had already been drawn from the stack. Add one to it.
         tilesRemaining = tilesRemaining + 1
     end
     --tiles bought at a bazaar are out of the stack, but not played yet
@@ -761,14 +761,9 @@ function AIRecalculateOdds()
 end
 
 function AIDrawTileAndChooseTileLocation()
-    local tileStack = getObjectFromGUID(tileStack_GUID)
-    actualTilesRemaining = 0
-    if tileStack ~= nil then
-        actualTilesRemaining = tileStack.getQuantity()
-    elseif finalTile_GUID ~= nil then
-        actualTilesRemaining = 1
-    end
-    if aiCurrentTile_GUID ~= nil and finalTile_GUID ~= aiCurrentTile_GUID then --tile had already been drawn from the stack. Add one to it.
+    local tileStack = tileSupplyDeck()
+    actualTilesRemaining = tileSupplyCount()
+    if aiCurrentTile_GUID ~= nil and not tileSupplyIsFinalTile(aiCurrentTile_GUID) then --tile had already been drawn from the stack. Add one to it.
         actualTilesRemaining = actualTilesRemaining + 1
     end
     --tiles bought at a bazaar are out of the stack, but not played yet
@@ -799,47 +794,22 @@ function AIDrawTile(tileStack)
     local isRiverPiece = false
     local handPosition = {Player[handColor[activePlayers[currentPlayer]]].getPlayerHand().pos_x, Player[handColor[activePlayers[currentPlayer]]].getPlayerHand().pos_y, Player[handColor[activePlayers[currentPlayer]]].getPlayerHand().pos_z}
     if controlPanelSettings['StartingTileRiverII'] or controlPanelSettings['StartingTileRiver'] or controlPanelSettings['StartingTileRiverBB5'] then
-        if forkTile_GUID ~= nil and getObjectFromGUID(forkTile_GUID) ~= nil then
+        local riverTile, isStack = riverNextTile()
+        if riverTile ~= nil then
             isRiverPiece = true
-            newTile = getObjectFromGUID(forkTile_GUID)
-            if AI_DRAW_TILE_TO_HAND then
-                newTile.setPositionSmooth(handPosition)
-            else
-                dealInFrontOfHand(newTile, handColor[activePlayers[currentPlayer]], false)
-            end
-        elseif riverBodyTiles_GUID ~= nil and getObjectFromGUID(riverBodyTiles_GUID) ~= nil then
-            isRiverPiece = true
-            local riverStack = getObjectFromGUID(riverBodyTiles_GUID)
-            if riverStack ~= nil then
+            if isStack then
                 if AI_DRAW_TILE_TO_HAND then
-                    newTile = riverStack.dealToColorWithOffset( {0,0,0}, true, handColor[activePlayers[currentPlayer]])
+                    newTile = riverTile.dealToColorWithOffset( {0,0,0}, true, handColor[activePlayers[currentPlayer]])
                 else
-                    newTile = dealInFrontOfHand(riverStack, handColor[activePlayers[currentPlayer]], true)
+                    newTile = dealInFrontOfHand(riverTile, handColor[activePlayers[currentPlayer]], true)
                 end
-            end
-        elseif finalRiverTile_GUID ~= nil and getObjectFromGUID(finalRiverTile_GUID) ~= nil then
-            isRiverPiece = true
-            newTile = getObjectFromGUID(finalRiverTile_GUID)
-            if AI_DRAW_TILE_TO_HAND then
-                newTile.setPositionSmooth(handPosition)
             else
-                dealInFrontOfHand(newTile, handColor[activePlayers[currentPlayer]], false)
-            end
-        elseif springTile_GUID ~= nil and getObjectFromGUID(springTile_GUID) ~= nil then
-            isRiverPiece = true
-            newTile = getObjectFromGUID(springTile_GUID)
-            if AI_DRAW_TILE_TO_HAND then
-                newTile.setPositionSmooth(handPosition)
-            else
-                dealInFrontOfHand(newTile, handColor[activePlayers[currentPlayer]], false)
-            end
-        elseif lakeTile_GUID ~= nil and getObjectFromGUID(lakeTile_GUID) ~= nil then
-            isRiverPiece = true
-            newTile = getObjectFromGUID(lakeTile_GUID)
-            if AI_DRAW_TILE_TO_HAND then
-                newTile.setPositionSmooth(handPosition)
-            else
-                dealInFrontOfHand(newTile, handColor[activePlayers[currentPlayer]], false)
+                newTile = riverTile
+                if AI_DRAW_TILE_TO_HAND then
+                    newTile.setPositionSmooth(handPosition)
+                else
+                    dealInFrontOfHand(newTile, handColor[activePlayers[currentPlayer]], false)
+                end
             end
         end
         if newTile ~= nil then
@@ -847,11 +817,8 @@ function AIDrawTile(tileStack)
         end
     end
     if newTile == nil then
-        if tileStack == nil and (finalTile_GUID == nil or getObjectFromGUID(finalTile_GUID) == nil) and lastTileStackPosition ~= nil then
-            --the last tile was not found when the deck was destroyed; look for it where the deck was
-            finalTile_GUID = nil
-            findRemainingStackTile({x = lastTileStackPosition.x, z = lastTileStackPosition.z, isRiver = false})
-        end
+        --the last tile was maybe not found when the deck was destroyed; look for it where the deck was
+        tileSupplyFindFinalTile()
         if tileStack ~= nil then
             if AI_DRAW_TILE_TO_HAND then
             newTile = tileStack.dealToColorWithOffset( {0,0,0}, true, handColor[activePlayers[currentPlayer]])
@@ -859,8 +826,8 @@ function AIDrawTile(tileStack)
                 newTile = dealInFrontOfHand(tileStack, handColor[activePlayers[currentPlayer]], true)
             end
             --getObjectFromGUID(tileStack_GUID).dealToColor(1, getCurrentPlayerOwner())
-        elseif finalTile_GUID ~= nil then
-            newTile = getObjectFromGUID(finalTile_GUID)
+        elseif tileSupplyFinalTile() ~= nil then
+            newTile = tileSupplyFinalTile()
             if AI_DRAW_TILE_TO_HAND then
                 local handPosition = {Player[handColor[activePlayers[currentPlayer]]].getPlayerHand().pos_x, Player[handColor[activePlayers[currentPlayer]]].getPlayerHand().pos_y, Player[handColor[activePlayers[currentPlayer]]].getPlayerHand().pos_z}
                 newTile.setPositionSmooth(handPosition)
@@ -898,7 +865,7 @@ function AIChooseTileLocation(newTile)
         AICalculateBaselineScores()
     end
 
-    lastDrawnTile_GUID = newTile.getGUID()
+    tileSupplyTileDrawn(newTile)
     aiCurrentTile_GUID = newTile.getGUID()
     coroutine.yield(0)
 
@@ -992,7 +959,7 @@ function AIChooseTileLocation(newTile)
     else
         allGameMessage({"MESSAGE_AI_NO_LOCATION"}, NEUTRAL_COLOR, nil)
         local tileStack = nil
-        if not isRiverPiece then tileStack = getObjectFromGUID(tileStack_GUID) end --only return the tile if it came from the tile stack
+        if not isRiverPiece then tileStack = tileSupplyDeck() end --only return the tile if it came from the tile stack
         if tileStack ~= nil then
             tileStack.putObject(newTile)
             wait(2.0)
@@ -1183,7 +1150,13 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
                     playerHasFollower = true
                 end
             end
+            --the abbot goes on a cloister or a garden (only the abbot may be placed in a garden)
+            local useAbbot = (nameOfFeature == 'Cloister' or nameOfFeature == 'Garden') and baselineFigures[activePlayers[currentPlayer]]['Abbot'] == true
+            if useAbbot then
+                score = featureScore + moveScore + AI_ABBOT_BONUS
+            end
             if #featureFigures.followers == 0 and
+                (nameOfFeature ~= 'Garden' or useAbbot) and
                 not (nameOfFeature == 'Road' and controlPanelSettings['BaseDisableRoads']) and
                 not (nameOfFeature == 'City' and controlPanelSettings['BaseDisableCities']) and
                 not (nameOfFeature == 'Cloister' and controlPanelSettings['BaseDisableCloisters']) and
@@ -1196,7 +1169,7 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
                         end
                     end
                 end
-                if not fieldHasBarn and (baselineFollowerCounts[activePlayers[currentPlayer]] > 0 or baselineFigures[activePlayers[currentPlayer]]['Big Follower']) and (numRemainingMoves + 1 <= spareFollowerCounts[activePlayers[currentPlayer]] or (featureScore + spareFollowerAdjustment > FOLLOWER_SCORE_THRESHOLD or numOpenings == 0)) then
+                if not fieldHasBarn and (useAbbot or baselineFollowerCounts[activePlayers[currentPlayer]] > 0 or baselineFigures[activePlayers[currentPlayer]]['Big Follower']) and (useAbbot or numRemainingMoves + 1 <= spareFollowerCounts[activePlayers[currentPlayer]] or (featureScore + spareFollowerAdjustment > FOLLOWER_SCORE_THRESHOLD or numOpenings == 0)) then
                     if score == highestScore then
                         --debugMessage(1, "found identical meeple score: " .. score .. " at x:" .. xIndex .. " z:" .. zIndex .. " rot:" .. tileRotation .. " pos:" .. tilePosition)
                         numIdenticalScore = numIdenticalScore + 1
@@ -1212,7 +1185,9 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
                         highestScoreZ = zIndex
                         highestScoreRot = tileRotation
                         aiHighestScorePos = featureMapPosition
-                        if baselineFigures[activePlayers[currentPlayer]]['Big Follower'] and (baselineFollowerCounts[activePlayers[currentPlayer]] == 0 or nameOfFeature == 'City') then
+                        if useAbbot then
+                            aiHighestScoreFigureName = 'Abbot'
+                        elseif baselineFigures[activePlayers[currentPlayer]]['Big Follower'] and (baselineFollowerCounts[activePlayers[currentPlayer]] == 0 or nameOfFeature == 'City') then
                             aiHighestScoreFigureName = 'Big Follower'
                         else
                             aiHighestScoreFigureName = 'Follower'
@@ -1312,7 +1287,7 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
         aiHighestScoreFigureName = nil
     end
 
-    tileGrid[xIndex][zIndex] = nil
+    removeTentativeTile(xIndex, zIndex)
 end
 
 function AICalculateActiveScoresEasy(newXIndex, newZIndex)
@@ -1653,7 +1628,7 @@ function AICalculateFeatureScoreEasy(featureNum, figures)
                 end
             end
         end
-    elseif table.contains(CLOISTER_FEATURES, nameOfFeature) and not controlPanelSettings['BaseDisableCloisters'] then
+    elseif (table.contains(CLOISTER_FEATURES, nameOfFeature) or nameOfFeature == 'Garden') and not controlPanelSettings['BaseDisableCloisters'] then
         score = 1
         for x=-1, 1 do
             for z=-1, 1 do
@@ -1965,7 +1940,10 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
                 unoccupiedFeature = true
             end
             traversedOpenings = {}
+            --the abbot goes on a cloister or a garden (only the abbot may be placed in a garden)
+            local useAbbot = (nameOfFeature == 'Cloister' or nameOfFeature == 'Garden') and baselineFigures[activePlayers[currentPlayer]]['Abbot'] == true
             if #featureFigures.followers == 0 and
+                (nameOfFeature ~= 'Garden' or useAbbot) and
                 not (nameOfFeature == 'Road' and controlPanelSettings['BaseDisableRoads']) and
                 not (nameOfFeature == 'City' and controlPanelSettings['BaseDisableCities']) and
                 not (nameOfFeature == 'Cloister' and controlPanelSettings['BaseDisableCloisters']) and
@@ -1982,7 +1960,29 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
                         end
                     end
                 end
-                if not fieldHasBarn and (baselineFollowerCounts[activePlayers[currentPlayer]] > 0 or baselineFigures[activePlayers[currentPlayer]]['Big Follower']) then
+                if useAbbot then
+                    table.insert(joinedActiveFigures[featureNum].followers, {figureName="Abbot", owner=activePlayers[currentPlayer], tile_guid=newTile.getGUID()})
+                    AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
+                    local abbotScore = AICalculateCurrentPlayerScoreBenefit() + AI_ABBOT_BONUS
+                    debugMessage(1, "abbotScore at feature " .. featureNum .. ":" .. abbotScore)
+                    if abbotScore == highestScore then
+                        numIdenticalScore = numIdenticalScore + 1
+                    end
+                    if abbotScore > highestScore or (math.random(numIdenticalScore) == 1 and abbotScore == highestScore) then
+                        if abbotScore > highestScore then
+                            numIdenticalScore = 1
+                        end
+                        highestScore = abbotScore
+                        highestScoreX = xIndex
+                        highestScoreZ = zIndex
+                        highestScoreRot = tileRotation
+                        aiHighestScorePos = featureMapPosition
+                        aiHighestScoreFigureName = 'Abbot'
+                        usedFeature = true
+                    end
+                    table.remove(joinedActiveFigures[featureNum].followers)
+                end
+                if not fieldHasBarn and nameOfFeature ~= 'Garden' and (baselineFollowerCounts[activePlayers[currentPlayer]] > 0 or baselineFigures[activePlayers[currentPlayer]]['Big Follower']) then
                     if baselineFollowerCounts[activePlayers[currentPlayer]] > 0 then
                         table.insert(joinedActiveFigures[featureNum].followers, {figureName="Follower", owner=activePlayers[currentPlayer], tile_guid=newTile.getGUID()})
                         AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
@@ -2184,7 +2184,7 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
         aiHighestScorePos = nil
         aiHighestScoreFigureName = nil
     end
-    tileGrid[xIndex][zIndex] = nil
+    removeTentativeTile(xIndex, zIndex)
 end
 
 --calculate the value to the current player, based not only on the score that they gained but also the change to their opponent's score
@@ -2763,7 +2763,7 @@ function AICalculateFeatureScore(blockPercentage, featureNums, nameOfFeature, sp
                 end
             end
         end
-    elseif not controlPanelSettings['BaseDisableCloisters'] and table.contains(CLOISTER_FEATURES, nameOfFeature) then
+    elseif not controlPanelSettings['BaseDisableCloisters'] and (table.contains(CLOISTER_FEATURES, nameOfFeature) or nameOfFeature == 'Garden') then
         score = 1
         for x=-1, 1 do
             for z=-1, 1 do
@@ -2915,10 +2915,10 @@ function AIMoveFigureToLocation()
     local x, z = getFeatureLocation(lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
     aiChosenFigure = getObjectFromGUID(aiChosenFigure_GUID)
     --NOTE: if pos > 12, rotation is always the same. This could be considered a flaw in the case of positions where there are rotating snap points since setPositionSmooth will ignore them. However, I don't think there's an easy way to solve it.
-    local pieceRotation = BCnBFigureYaw(lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos, getPositionYawRotation(aiHighestScorePos, 180))
+    local pieceRotation = foldHooks('figureYaw', getPositionYawRotation(aiHighestScorePos, 180), lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
     --on a bridge the figure goes on top of it, in the middle of the tile (Bridges, Castles & Bazaars)
     local dropY = 1.5
-    local bridgeHeight = BCnBBridgeMarkerHeight(lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
+    local bridgeHeight = anyHook('figureStandHeight', lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
     if bridgeHeight ~= nil then
         x, z = 0, 0
         dropY = bridgeHeight + 0.3
@@ -2955,7 +2955,7 @@ function AILockFigure(params)
         figure.setLock(true)
     end
     if figure.getVar('figureName') == 'Shepherd' then
-        shepherdAwaitingAction = figure.getGUID()
+        HaSSetShepard(figure.getGUID())
         return nextState('placed shepherd')
     else
         return nextState('placed figure')
@@ -2969,7 +2969,7 @@ function AIChooseShepherdAction()
         AICalculateBaselineScores()
     end
 
-    local shepherd = getObjectFromGUID(shepherdAwaitingAction)
+    local shepherd = getObjectFromGUID(HaSAwaitingShepherd())
     local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(shepherd)
     local closestFeatureMapPosition = findClosestPosition(xIndex, zIndex, xPosition, zPosition)
     local featureNum = getFeatureNumAt(xIndex, zIndex, closestFeatureMapPosition)
@@ -3023,5 +3023,169 @@ function AIChooseShepherdAction()
         params.shepherd = shepherd
         HaSScoreFlock(params)
     end
+    return 1
+end
+
+--------------------------------------------------------------------------------
+--How the AI takes part in the game
+--------------------------------------------------------------------------------
+
+setAIStateHandler(AIStateHandler)
+
+addHook('loadData', function(saved_data)
+    aiCurrentTile_GUID = saved_data.aiCurrentTile_GUID
+    aiChosenFigure_GUID = saved_data.aiChosenFigure_GUID
+    aiHighestScorePos = saved_data.aiHighestScorePos
+    buriedTiles = saved_data.buriedTiles
+    tilesRemaining = saved_data.tilesRemaining
+    buriedTileCount = saved_data.buriedTileCount
+end)
+addHook('saveData', function(toSave)
+    toSave.aiCurrentTile_GUID = aiCurrentTile_GUID
+    toSave.aiChosenFigure_GUID = aiChosenFigure_GUID
+    toSave.aiHighestScorePos = aiHighestScorePos
+    toSave.buriedTiles = buriedTiles
+    toSave.tilesRemaining = tilesRemaining
+    toSave.buriedTileCount = buriedTileCount
+end)
+
+--a new game starts with tileCount tiles in the supply (the AI metadata is built at the first turn of an AI player)
+function AIResetMetadata(tileCount)
+    buriedTiles = {}
+    buriedTileCount = 0
+    tilesRemaining = tileCount
+end
+
+--If validTileLocations is nil, then either AI is disabled or in a bad state. Either way,
+--all AI data will be recalculated at the beginning of the next AI player's turn
+addHook('tileAdded', function(xIndex, zIndex, tile, rotation, temp, invalidatedFeatureCoordinates)
+    if validTileLocations == nil then return end
+    AITileAdded(xIndex, zIndex, tile, rotation, temp)
+    local targetTileConnectionOdds
+    if temp then
+        targetTileConnectionOdds = tempTileConnectionOdds
+    else
+        targetTileConnectionOdds = tileConnectionOdds
+    end
+    for openingCoord, _ in pairs(invalidatedFeatureCoordinates) do
+        if openingCoord ~= xIndex .. "-" .. zIndex then
+            local coord = string.split(openingCoord, "-")
+            local x = tonumber(coord[1])
+            local z = tonumber(coord[2])
+
+            targetTileConnectionOdds[openingCoord] = AICalculateLocationOdds(openingCoord, x, z, xIndex, zIndex, temp)
+        end
+    end
+end)
+
+addHook('tileRemovedFromBoard', function(xIndex, zIndex, removedTile)
+    if validTileLocations ~= nil then
+        AITileRemoved(xIndex, zIndex, removedTile)
+    end
+end)
+
+addHook('tileBuried', AITileBuried)
+
+--the play area moved by (delta_x, delta_z) tiles: so do the openings the AI knows
+addHook('boardShifted', function(delta_x, delta_z)
+    if validTileLocations == nil then return end
+    local start, last
+    if delta_x ~= 0 then
+        if delta_x < 0 then
+            start = MIN_X
+            last = MAX_X
+        else
+            start = MAX_X
+            last = MIN_X
+        end
+        for x=start, last, -delta_x do
+            for openingCoord, _ in pairs(validTileLocations) do
+                local coord = string.split(openingCoord, "-")
+                local oldX = tonumber(coord[1])
+                local oldZ = tonumber(coord[2])
+                if (oldX == x) then
+                    validTileLocations[oldX + delta_x .. "-" .. oldZ] = validTileLocations[oldX .. "-" .. oldZ]
+                    validTileLocations[oldX .. "-" .. oldZ] = nil
+                    tileConnectionOdds[oldX + delta_x .. "-" .. oldZ] = tileConnectionOdds[oldX .. "-" .. oldZ]
+                    tileConnectionOdds[oldX .. "-" .. oldZ] = nil
+                end
+            end
+        end
+    end
+    if delta_z ~= 0 then
+        if delta_z < 0 then
+            start = MIN_Z
+            last = MAX_Z
+        else
+            start = MAX_Z
+            last = MIN_Z
+        end
+        for z=start, last, -delta_z do
+            for openingCoord, _ in pairs(validTileLocations) do
+                local coord = string.split(openingCoord, "-")
+                local oldX = tonumber(coord[1])
+                local oldZ = tonumber(coord[2])
+                if (oldZ == z) then
+                    validTileLocations[oldX .. "-" .. oldZ + delta_z] = validTileLocations[oldX .. "-" .. oldZ]
+                    validTileLocations[oldX .. "-" .. oldZ] = nil
+                    tileConnectionOdds[oldX .. "-" .. oldZ + delta_z] = tileConnectionOdds[oldX .. "-" .. oldZ]
+                    tileConnectionOdds[oldX .. "-" .. oldZ] = nil
+                end
+            end
+        end
+    end
+end)
+
+--rating tiles for an AI player outside of its turn (the tiles of a bazaar auction)
+local aiTileRating = nil
+
+--rates every tile in tiles (guids) for the player at index with the easy AI's move evaluation, in a coroutine,
+--then calls done({[guid] = score}). returns false if the AI metadata is not built yet (no AI player had a turn)
+local function AIRateTiles(index, tiles, done)
+    if validTileLocations == nil then return false end
+    aiTileRating = {index = index, tiles = tiles, done = done}
+    startLuaCoroutine(Global, 'AIRateTilesCoroutine')
+    return true
+end
+addHook('rateTilesForAI', AIRateTiles)
+
+--The evaluation works from the point of view of the current player, so it is switched to the AI player only while
+--a placement is rated and switched back before every yield.
+function AIRateTilesCoroutine()
+    local request = aiTileRating
+    aiTileRating = nil
+    local values = {}
+    local savedPlayer = currentPlayer
+    currentPlayer = request.index
+    numRemainingMoves = math.floor(tilesRemaining / #activePlayers)
+    AICalculateBaselineScoresEasy()
+    currentPlayer = savedPlayer
+    lastFrameTime = os.clock()
+    for _, guid in ipairs(request.tiles) do
+        local tile = getObjectFromGUID(guid)
+        if tile ~= nil then
+            highestScore = -999
+            numIdenticalScore = 1
+            for openingCoord, tileTiles in pairs(validTileLocations) do
+                if tileTiles[guid] ~= nil then
+                    local coord = string.split(openingCoord, "-")
+                    for tileRotation, _ in pairs(tileTiles[guid]) do
+                        currentPlayer = request.index
+                        AICalculateLocationScoreEasy(tile, tileRotation, tonumber(coord[1]), tonumber(coord[2]))
+                        currentPlayer = savedPlayer
+                        if os.clock() - lastFrameTime > FRAME_TIME then
+                            coroutine.yield(0)
+                            lastFrameTime = os.clock()
+                        end
+                    end
+                end
+            end
+            --a tile unknown to the AI metadata is not rated (the caller keeps its rough worth)
+            if highestScore > -999 then values[guid] = highestScore end
+        end
+    end
+    --the evaluation leaves its best move behind; it is not a move of the current turn
+    highestScoreX, highestScoreZ, highestScoreRot, aiHighestScorePos, aiHighestScoreFigureName = nil, nil, nil, nil, nil
+    request.done(values)
     return 1
 end

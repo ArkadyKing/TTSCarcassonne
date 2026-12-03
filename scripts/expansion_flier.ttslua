@@ -1,12 +1,15 @@
 --Encapsulate the behavior of the Flier mini-expansion (flier)
 
+-- private functions
+local flierCheckDestination, flierClear, flierHighlightTileOff, flierHighlightTileOn, flierInitializeAdditionalPlayerStats
+
 local flier = nil
 local flierOffset = nil
 local flierDirection = nil
 local hasAlreadyUsedFlier = false
 
 --The following neutral figures need to be tracked runtime
-flierDie_GUID = nil
+local flierDie_GUID = nil
 
 local flierFlier = {
     width = 1.0,
@@ -62,10 +65,6 @@ function flierPrepareNeutralItems(offset)
     return offset
 end
 
-function flierBeginTurn()
-    hasAlreadyUsedFlier = false
-end
-
 function flierCheckPlacement(newFigure, xIndex, zIndex, nameOfFeature)
     flier = newFigure.getGUID()
     local tileRotation = tileGrid[xIndex][zIndex].rotation
@@ -107,7 +106,7 @@ end
 function flierisValidLocation(newFigure, featureNum, verbose)
     local nameOfFeature = featureList[featureNum].nameOfFeature
     local numOpenings = featureList[featureNum].numOpenings
-    if newFigure.getVar('figureName') == 'Abbot' and nameOfFeature ~= 'Garden' and nameOfFeature ~= 'Cloister' and nameOfFeature ~= 'Abbey' then
+    if newFigure.getVar('figureName') == 'Abbot' and not (nameOfFeature == 'Garden' or table.contains(CLOISTER_FEATURES, nameOfFeature)) then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_ABBOT"}, activePlayers[currentPlayer]) end
         return false
     end
@@ -115,11 +114,14 @@ function flierisValidLocation(newFigure, featureNum, verbose)
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_MAYOR"}, activePlayers[currentPlayer]) end
         return false
     end
-    if nameOfFeature ~= 'City' and nameOfFeature ~= 'Road' and nameOfFeature ~= 'Cloister' then
+    --a flier lands on a city, road or monastery (cloister, abbey, shrine); an abbot also on a garden
+    if nameOfFeature ~= 'City' and nameOfFeature ~= 'Road' and not table.contains(CLOISTER_FEATURES, nameOfFeature) and
+       not (nameOfFeature == 'Garden' and newFigure.getVar('figureName') == 'Abbot') then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_FLIER"}, activePlayers[currentPlayer]) end
         return false
     end
-    if numOpenings == 0 then
+    --a surrounded special monastery is never completed for a claustral prior, so the flier can become one there
+    if numOpenings == 0 and not (nameOfFeature == 'Cloister' and monasteryIsSpecialTile(lastPlacedTileX + flierOffset.x, lastPlacedTileZ + flierOffset.z)) then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_FLIER_ALREADY_COMPLETE"}, activePlayers[currentPlayer]) end
         return false
     end
@@ -183,8 +185,9 @@ function flierCheckDestination()
         end
         local specialFeatures = destinationTileData.specialFeatures
         for j, feature in pairs(specialFeatures) do
-            if (feature[1] == 'Cloister' or feature[1] == 'Abbey') and getObjectFromGUID(flier).getVar('figureName') ~= 'Mayor' then
-                if getFeatureComponents(lastPlacedTileX + flierOffset.x, lastPlacedTileZ + flierOffset.z, j + 12, 1, false) > 0 then
+            if table.contains(CLOISTER_FEATURES, feature[1]) and getObjectFromGUID(flier).getVar('figureName') ~= 'Mayor' then
+                if getFeatureComponents(lastPlacedTileX + flierOffset.x, lastPlacedTileZ + flierOffset.z, j + 12, 1, false) > 0 or
+                   (feature[1] == 'Cloister' and monasteryIsSpecialTile(lastPlacedTileX + flierOffset.x, lastPlacedTileZ + flierOffset.z)) then
                     hasIncompleteFeature = true
                 end
             end
@@ -254,8 +257,7 @@ end
 function flierOnFlierDiceRolled(params)
     local player = params.sPlayer
     --Don't do anything if the player that rolled the die is not the current player
-    if (currentMiniTurn ~= nil and (player ~= activePlayers[currentMiniTurn] and player ~= getCurrentPlayerOwner())) or
-        (currentMiniTurn == nil and (player ~= activePlayers[currentPlayer] and player ~= getCurrentPlayerOwner())) then
+    if not isActingPlayer(player) then
         playerErrorMessage({"MESSAGE_FLIER_WRONG_PLAYER_ROLLED"}, player)
         return
     end
@@ -269,20 +271,56 @@ function flierOnFlierDiceRolled(params)
     return nextState('die rolled')
 end
 
---Restore any saved data from flier expansion
-function flierLoadData(saved_data)
+addHook('loadData', function(saved_data)
     flier = saved_data.flier
     flierOffset = saved_data.flierOffset
     flierDirection = saved_data.flierDirection
     hasAlreadyUsedFlier = saved_data.hasAlreadyUsedFlier
     flierDie_GUID = saved_data.flierDie_GUID
-end
-
---Save data from flier expansion
-function flierSaveData(saved_data)
+end)
+addHook('saveData', function(saved_data)
     saved_data.flier = flier
     saved_data.flierOffset = flierOffset
     saved_data.flierDirection = flierDirection
     saved_data.hasAlreadyUsedFlier = hasAlreadyUsedFlier
     saved_data.flierDie_GUID = flierDie_GUID
+end)
+addHook('beginTurn', function()
+    hasAlreadyUsedFlier = false
+end)
+addHook('clearFigureOptions', flierClear)
+
+local function flierWaitForRoll()
+    clearFigureOptions()
+    flierHighlightTileOn()
+    clearArbitraryButtons()
+    gameNotification({"MESSAGE_FLIER_DIE_PROMPT"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
 end
+onState('wait for flier roll', flierWaitForRoll)
+onState('wait for flier roll - phantom', flierWaitForRoll)
+
+local function flierDestination()
+    if flierCheckDestination() then
+        nextState('feature available')
+    else
+        return nextState('feature unavailable')
+    end
+end
+onState('check flier destination', flierDestination)
+onState('check flier destination - phantom', flierDestination)
+
+local function flierAwaitDecision()
+    flierHighlightTileOff()
+    gameNotification({"MESSAGE_FLIER_PROMPT"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+    --the flier may land on any tile, not only the one placed this turn
+    runHooks('figurePromptShown', true)
+end
+onState('awaiting flier decision', flierAwaitDecision)
+onState('awaiting flier decision - phantom', flierAwaitDecision)
+
+local function flierReturn()
+    flierHighlightTileOff()
+    return returnFigures()
+end
+onState('return flier', flierReturn)
+onState('return flier - phantom', flierReturn)

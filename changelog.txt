@@ -1,14 +1,23 @@
+v1.26 20261203
+[*]Carcassonne II is the base game: "C2 Tiles" or "C1 Tiles" on the control panel; the starting tile and The River follow the chosen edition. The Abbot is on by default.
+[*]Carcassonne II rules implemented for multiple expansions, with correct interactions between expansions.
+[*]Added Mage & Witch.
+[*]Added monastery mini expansions: Monasteries in Germany, in the Netherlands & Belgium, Japanese Buildings and Romanian Fortified Churches (monk or claustral prior). With Japanese Buildings the Eastern Dragon is used.
+[*]Added The Labyrinth (basic rules) and the Darmstadt promo.
+[*]The School is fully playable.
+[*]The River II: the first player places the fork. New river house rules.
+[*]A figure placed where it may not stand goes back to where it was taken from.
+[*]The control panel has 7 pages now.
+[*]Japanese translation.
+[*]Followers wear a kimono for the Japanese update.
+[*]The scripts are restructured in layers (turn engine, board, core rules, expansions, AI).
+[*]Various bug fixes.
+
 v1.25 20261125
 [*]Added the Bridges, Castles & Bazaars expansion: bridges, castles and bazaar auctions, with its own options on control panel page 3. The AI can use castles and take part in auctions.
 [*]Each expansion now lives in its own script module (based on the restructuring by Michael Mann (mmann78), 2021-2022).
-[*]The River is placed automatically; the main stack stays locked until the river is finished.
 [*]Added School starting tiles and an Abbot option on the control panel.
-[*]Added end-of-game statistics, including shared scoring and vineyards.
-[*]The Princess & the Dragon: the "dragon has not yet awakened" message now appears only for dragon tiles.
-[*]The Tower: active towers and ransom are no longer reset on every autosave. The Tower controls on the control panel no longer cause an error when no players are seated.
-[*]Control panel counters respect their minimum values and warn when over the limit. The Bridges and Castles counters update the Tower button.
-[*]The AI can place river tiles again.
-[*]The last tile of the stack is found reliably.
+[*]Various bug fixes.
 
 v1.24 20260319
 [*]Fixed TTS v14.2 issues

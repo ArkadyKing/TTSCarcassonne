@@ -544,6 +544,23 @@ globalTileData = {
 #include !\TTSCarcassonne\tile_data\monasteries in netherlands and belgium\Card.bfaca8.ttslua
 #include !\TTSCarcassonne\tile_data\monasteries in netherlands and belgium\Card.d766bf.ttslua
 #include !\TTSCarcassonne\tile_data\monasteries in netherlands and belgium\Card.f393b3.ttslua
+--JBTiles
+#include !\TTSCarcassonne\tile_data\japanese buildings\Card.0bd51e.ttslua
+#include !\TTSCarcassonne\tile_data\japanese buildings\Card.1b908d.ttslua
+#include !\TTSCarcassonne\tile_data\japanese buildings\Card.af6b24.ttslua
+#include !\TTSCarcassonne\tile_data\japanese buildings\Card.050cf8.ttslua
+#include !\TTSCarcassonne\tile_data\japanese buildings\Card.41dfc2.ttslua
+#include !\TTSCarcassonne\tile_data\japanese buildings\Card.5e05cc.ttslua
+--RFCTiles
+#include !\TTSCarcassonne\tile_data\romanian fortified churches\Card.33ed83.ttslua
+#include !\TTSCarcassonne\tile_data\romanian fortified churches\Card.8e0bff.ttslua
+#include !\TTSCarcassonne\tile_data\romanian fortified churches\Card.3e2fc4.ttslua
+#include !\TTSCarcassonne\tile_data\romanian fortified churches\Card.c3fad4.ttslua
+#include !\TTSCarcassonne\tile_data\romanian fortified churches\Card.9022ff.ttslua
+#include !\TTSCarcassonne\tile_data\romanian fortified churches\Card.bd2bbd.ttslua
+--LabyrinthTiles (one tile per base game edition)
+#include !\TTSCarcassonne\tile_data\labyrinth\Card.a6373b.ttslua
+#include !\TTSCarcassonne\tile_data\labyrinth\Card.a49994.ttslua
 --PlagueTiles
 #include !\TTSCarcassonne\tile_data\plague\Card.06b508.ttslua
 #include !\TTSCarcassonne\tile_data\plague\Card.5b4f70.ttslua
@@ -672,6 +689,6 @@ function getTileDataForTile(tile)
             specialFeatures = tile.getTable("specialFeatures")
         }
     end
-    --a bridge (Bridges, Castles & Bazaars) turns two field edges of the tile into a road
-    return BCnBApplyBridge(tile, tileData)
+    --expansions may change the tile data (a bridge turns two field edges of the tile into a road)
+    return foldHooks('tileData', tileData, tile)
 end

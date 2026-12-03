@@ -24,7 +24,7 @@
     <VerticalLayout
         id="dropDownList"
         rectAlignment="UpperRight"
-        height="288"
+        height="360"
         width="144"
         active="false"
         showAnimation="SlideIn_Top"
@@ -34,6 +34,7 @@
         <Button id="nl-NL" class="LanguageButton" tooltip="Dutch (NL)" tooltipPosition="Above" icon="NL Flag"></Button>
         <Button id="zh-TW" class="LanguageButton" tooltip="Chinese (Traditional)" tooltipPosition="Above" icon="TW Flag"></Button>
         <Button id="ru-RU" class="LanguageButton" tooltip="Russian (RU)" tooltipPosition="Above" icon="RU Flag"></Button>
+        <Button id="ja-JP" class="LanguageButton" tooltip="Japanese (JP)" tooltipPosition="Above" icon="JP Flag"></Button>
         
     </VerticalLayout>
     <!-- AI/Hotseats -->

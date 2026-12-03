@@ -21,7 +21,7 @@ NUM_CASTLES_PER_PLAYER = {[0] = 3, [1] = 3, [2] = 3, [3] = 3, [4] = 3, [5] = 2, 
 -- all others are required to be unique
 incompatibleStartingCombinations = {
     ['StartingTileBase'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
-                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileSchool', 'StartingTileWindRoses'},
+                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                             label="LABEL_BASE_STARTING_TILE"},
     ['StartingTileRiver'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                             label="LABEL_THE_RIVER"},
@@ -33,7 +33,8 @@ incompatibleStartingCombinations = {
                             label="LABEL_CITY_OF_CARCASSONNE"},
     ['StartingTileWoF'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                            label="LABEL_WHEEL_OF_FORTUNE"},
-    ['StartingTileSchool'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
+    --the school lies next to the base starting tile
+    ['StartingTileSchool'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
                            'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                            label="LABEL_SCHOOL"},
     ['StartingTileWindRoses'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
@@ -47,6 +48,12 @@ button_parameters.rotation = {0.0, 180.0, 0.0}
 button_parameters.width = 480
 button_parameters.height = 480
 button_parameters.font_size = 300
+
+--Runs initializeControlPanelPage once the page's XML UI has finished loading. When the page is switched, TTS loads
+--the UI asynchronously (longer with custom assets such as flags); attributes set before that are overwritten by the XML.
+function initializeWhenUILoaded()
+    Wait.condition(initializeControlPanelPage, function() return not self.UI.loading end)
+end
 
 function getCheckboxButtonKey(key)
     return 'btn' .. key .. 'Toggle'
@@ -78,8 +85,20 @@ function onStartingTileCheckboxToggle(sPlayer, key, incompatible_message, allChe
     if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
     if not Global.call('getControlPanelState', {key = key}) and not isCompatibleStartingTile(key) then
         printToColor(translate(incompatible_message), sPlayer, ERROR_COLOR)
-    else
-        onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+        removeIncompatibleStartingTiles(key)
+    end
+    onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+end
+
+--turns off the selected starting tiles that cannot be combined with the given one
+--(their checkboxes are on page 1, which reads the settings when it is shown)
+function removeIncompatibleStartingTiles(key)
+    local starting_tile = incompatibleStartingCombinations[key]
+    if starting_tile == nil then return end
+    for _, setting_key in ipairs(starting_tile.incompatibleList) do
+        if Global.call('getControlPanelState', {key = setting_key}) then
+            Global.call('setControlPanelState', {key = setting_key, value = false})
+        end
     end
 end
 
@@ -307,36 +326,22 @@ end
 
 local ROW_1 = 5.3
 local ROW_2 = 2.4
-local ROW_3 = -2.75
-local ROW_4 = -6.85
-local ROW_5 = -11.0
+local ROW_3 = -1.75
 local COLUMN_1_1 = 7.9
 local COLUMN_1_2 = 6.25
 local COLUMN_1_3 = 2.95
 local COLUMN_1_4 = -0.45
 local COLUMN_1_5 = -3.8
 local COLUMN_1_6 = -7.1
-local COLUMN_2_1 = 7.60
-local COLUMN_2_2 = 6.1
-local COLUMN_2_3 = 3.8
-local COLUMN_2_4 = 1.55
-local COLUMN_2_5 = -0.85
-local COLUMN_2_6 = -3.025
-local COLUMN_2_7 = -6.6
 
 -- Names of the checkboxes that will trigger multiple other checkboxes (typically all in an expansion set) to be checked
 local AllCheckboxButtonGroups = {
   ["WoFAll"] = {'WoFTiles', 'WoFWheelTiles', 'StartingTileWoF', 'WoFCrowns', 'WoFFortune', 'WoFTaxes', 'WoFFamine', 'WoFStorm', 'WoFInquisition', 'WoFPlague'},
-  ["FlierAll"] = {'FlierTiles', 'FlierFlier'},
-  ["MessagesAll"] = {'MessagesMessages', 'MessagesMessenger'},
-  ["FerriesAll"] = {'FerriesTiles', 'FerriesFerries'},
-  ["GoldminesAll"] = {'GoldminesTiles', 'GoldminesGold'},
-  ["MnWAll"] = {'MnWTiles', 'MnWMage', 'MnWWitch'},
-  ["RobbersAll"] = {'RobbersTiles', 'RobbersRobbers'},
+  ["CatapultAll"] = {'CatapultTiles', 'CatapultKnockOut', 'CatapultSeduction', 'CatapultTarget', 'CatapultCatch'},
 }
 
 function onLoad()
-    Timer.create({identifier='' .. os.clock(), function_name='initializeControlPanelPage', function_owner=nil, parameters=nil, delay=0.0001})
+    initializeWhenUILoaded()
 end
 
 function initializeControlPanelPage()
@@ -353,32 +358,12 @@ function initializeControlPanelPage()
     self.UI.setAttribute("WoFInquisitionLabel", "text", translate("Inquisition"))
     self.UI.setAttribute("WoFPlagueLabel", "text", translate("Plague"))
 
-    self.UI.setAttribute("MiniExpansionsLabel", "text", translate("LABEL_MINI_EXPANSIONS"))
-
-    self.UI.setAttribute("FlierExpansionLabel", "text", "1. " .. translate("The Flier"))
-    self.UI.setAttribute("FlierTilesLabel", "text", translate("LABEL_TILES"))
-    self.UI.setAttribute("FlierFlierLabel", "text", translate("Fliers"))
-
-    self.UI.setAttribute("MessagesExpansionLabel", "text", "2. " .. translate("The Messages"))
-    self.UI.setAttribute("MessagesMessagesLabel", "text", translate("Messages"))
-    self.UI.setAttribute("MessagesMessengerLabel", "text", translate("Messenger"))
-
-    self.UI.setAttribute("FerriesExpansionLabel", "text", "3. " .. translate("The Ferries"))
-    self.UI.setAttribute("FerriesTilesLabel", "text", translate("LABEL_TILES"))
-    self.UI.setAttribute("FerriesFerriesLabel", "text", translate("Ferries"))
-
-    self.UI.setAttribute("GoldminesExpansionLabel", "text", "4. " .. translate("The Goldmines"))
-    self.UI.setAttribute("GoldminesTilesLabel", "text", translate("LABEL_TILES"))
-    self.UI.setAttribute("GoldminesGoldLabel", "text", translate("Gold"))
-
-    self.UI.setAttribute("MnWExpansionLabel", "text", "5. " .. translate("Mage & Witch"))
-    self.UI.setAttribute("MnWTilesLabel", "text", translate("LABEL_TILES"))
-    self.UI.setAttribute("MnWMageLabel", "text", translate("Mage"))
-    self.UI.setAttribute("MnWWitchLabel", "text", translate("Witch"))
-
-    self.UI.setAttribute("RobbersExpansionLabel", "text", "6. " .. translate("The Robbers"))
-    self.UI.setAttribute("RobbersTilesLabel", "text", translate("LABEL_TILES"))
-    self.UI.setAttribute("RobbersRobbersLabel", "text", translate("Robbers"))
+    self.UI.setAttribute("CatapultExpansionLabel", "text", "7. " .. translate("The Catapult"))
+    self.UI.setAttribute("CatapultTilesLabel", "text", translate("LABEL_TILES"))
+    self.UI.setAttribute("CatapultKnockOutLabel", "text", translate("Knock Out"))
+    self.UI.setAttribute("CatapultSeductionLabel", "text", translate("Seduction"))
+    self.UI.setAttribute("CatapultTargetLabel", "text", translate("Target"))
+    self.UI.setAttribute("CatapultCatchLabel", "text", translate("Catch"))
 
     self.UI.setAttribute("PreviousPageLabel", "text", translate("LABEL_PREVIOUS_PAGE"))
     self.UI.setAttribute("NextPageLabel", "text", translate("LABEL_NEXT_PAGE"))
@@ -396,48 +381,20 @@ function initializeControlPanelPage()
     initializeCheckbox(COLUMN_1_5, ROW_2, 'WoFInquisition', translate("TOOLTIP_WHEEL_INQUISITION"))
     initializeCheckbox(COLUMN_1_6, ROW_2, 'WoFPlague', translate("TOOLTIP_WHEEL_PLAGUE"))
 
---The Flier
-    initializeAllCheckbox(COLUMN_2_1, ROW_3, 'FlierAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
-    initializeCheckbox(COLUMN_2_2, ROW_3, 'FlierTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 8}}))
-    initializeCheckbox(COLUMN_2_3, ROW_3, 'FlierFlier', translate("TOOLTIP_FLIER"))
-
---The Messages
-    -- initializeAllCheckbox(COLUMN_2_5, ROW_3, 'MessagesAll', "", AllCheckboxButtonGroups)
-    -- initializeCheckbox(COLUMN_2_6, ROW_3, 'MessagesMessages', "")
-    -- initializeCheckbox(COLUMN_2_7, ROW_3, 'MessagesMessenger', "")
-
---The Ferries
-    initializeAllCheckbox(COLUMN_2_1, ROW_4, 'FerriesAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
-    initializeCheckbox(COLUMN_2_2, ROW_4, 'FerriesTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 8}}))
-    initializeCheckbox(COLUMN_2_3, ROW_4, 'FerriesFerries', translate("TOOLTIP_FERRY"))
-
---The Goldmines
-    initializeAllCheckbox(COLUMN_2_5, ROW_4, 'GoldminesAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
-    initializeCheckbox(COLUMN_2_6, ROW_4, 'GoldminesTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 8}}))
-    initializeCheckbox(COLUMN_2_7, ROW_4, 'GoldminesGold', translate("TOOLTIP_GOLD"))
-
---Mage & Witch
-    -- initializeAllCheckbox(COLUMN_2_1, ROW_5, 'MnWAll', "", AllCheckboxButtonGroups)
-    initializeCheckbox(COLUMN_2_2, ROW_5, 'MnWTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 8}}))
-    -- initializeCheckbox(COLUMN_2_3, ROW_5, 'MnWMage', "")
-    -- initializeCheckbox(COLUMN_2_4, ROW_5, 'MnWWitch', "")
-
---The Robbers
-    -- initializeAllCheckbox(COLUMN_2_5, ROW_5, 'RobbersAll', "", AllCheckboxButtonGroups)
-    initializeCheckbox(COLUMN_2_6, ROW_5, 'RobbersTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 8}}))
-    -- initializeCheckbox(COLUMN_2_7, ROW_5, 'RobbersRobbers', "")
+--The Catapult
+    -- initializeAllCheckbox(COLUMN_1_1, ROW_3, 'CatapultAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
+    initializeCheckbox(COLUMN_1_2, ROW_3, 'CatapultTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 12}}))
+    -- initializeCheckbox(COLUMN_1_3, ROW_3, 'CatapultKnockOut', nil)
+    -- initializeCheckbox(COLUMN_1_4, ROW_3, 'CatapultSeduction', nil)
+    -- initializeCheckbox(COLUMN_1_5, ROW_3, 'CatapultTarget', nil)
+    -- initializeCheckbox(COLUMN_1_6, ROW_3, 'CatapultCatch', nil)
 end
 
 function localizeUI(language)
     if language == 'nl-NL' then
         --ControlPanelExpansionLabel
         self.UI.setAttribute("WoFExpansionLabel", "fontSize", 48)
-        self.UI.setAttribute("FlierExpansionLabel", "fontSize", 56)
-        self.UI.setAttribute("MessagesExpansionLabel", "fontSize", 56)
-        self.UI.setAttribute("FerriesExpansionLabel", "fontSize", 56)
-        self.UI.setAttribute("GoldminesExpansionLabel", "fontSize", 56)
-        self.UI.setAttribute("MnWExpansionLabel", "fontSize", 56)
-        self.UI.setAttribute("RobbersExpansionLabel", "fontSize", 56)
+        self.UI.setAttribute("CatapultExpansionLabel", "fontSize", 56)
         --ControlPanelItemLabel
         self.UI.setAttribute("WoFTilesLabel", "fontSize", 40)
         self.UI.setAttribute("StartingTileWoFLabel", "fontSize", 40)
@@ -449,20 +406,11 @@ function localizeUI(language)
         self.UI.setAttribute("WoFStormLabel", "fontSize", 40)
         self.UI.setAttribute("WoFInquisitionLabel", "fontSize", 40)
         self.UI.setAttribute("WoFPlagueLabel", "fontSize", 40)
-        self.UI.setAttribute("FlierTilesLabel", "fontSize", 40)
-        self.UI.setAttribute("FlierFlierLabel", "fontSize", 40)
-        self.UI.setAttribute("MessagesMessagesLabel", "fontSize", 40)
-        self.UI.setAttribute("MessagesMessengerLabel", "fontSize", 40)
-        self.UI.setAttribute("FerriesTilesLabel", "fontSize", 40)
-        self.UI.setAttribute("FerriesFerriesLabel", "fontSize", 40)
-        self.UI.setAttribute("GoldminesTilesLabel", "fontSize", 40)
-        self.UI.setAttribute("GoldminesGoldLabel", "fontSize", 40)
-        self.UI.setAttribute("MnWTilesLabel", "fontSize", 40)
-        self.UI.setAttribute("MnWMageLabel", "fontSize", 40)
-        self.UI.setAttribute("MnWWitchLabel", "fontSize", 40)
-        self.UI.setAttribute("RobbersTilesLabel", "fontSize", 40)
-        self.UI.setAttribute("RobbersRobbersLabel", "fontSize", 40)
-        self.UI.setAttribute("HnSVineyardsLabel", "fontSize", 40)
+        self.UI.setAttribute("CatapultTilesLabel", "fontSize", 40)
+        self.UI.setAttribute("CatapultKnockOutLabel", "fontSize", 40)
+        self.UI.setAttribute("CatapultSeductionLabel", "fontSize", 40)
+        self.UI.setAttribute("CatapultTargetLabel", "fontSize", 40)
+        self.UI.setAttribute("CatapultCatchLabel", "fontSize", 40)
         --ControlPanelPageLabel
         self.UI.setAttribute("NextPageLabel", "width", 310)
     end
@@ -470,11 +418,7 @@ function localizeUI(language)
         self.UI.setAttribute("WoFTilesLabel", "fontSize", 50)
         self.UI.setAttribute("StartingTileWoFLabel", "fontSize", 50)
         self.UI.setAttribute("WoFInquisitionLabel", "fontSize", 46)
-        self.UI.setAttribute("FlierTilesLabel", "fontSize", 48)
-        self.UI.setAttribute("FlierFlierLabel", "fontSize", 48)
-        self.UI.setAttribute("FerriesTilesLabel", "fontSize", 50)
-        self.UI.setAttribute("FerriesFerriesLabel", "fontSize", 50)
-        self.UI.setAttribute("MnWTilesLabel", "fontSize", 50)
+        self.UI.setAttribute("CatapultSeductionLabel", "fontSize", 50)
     end
 end
 
@@ -502,20 +446,13 @@ function onAllButtonToggle(sPlayer, key)
     end
     self.editButton({index = btnIDs[button_key], label = label})
     for _, key in ipairs(buttonGroup) do
-        local valid = true
-        --Don't allow starting Wheel tile to be selected with all if there is
-        --already a selected starting tile that is incompatible
-        if key == 'StartingTileWoF' and value == true then
-            if not isCompatibleStartingTile('StartingTileWoF') then
-                valid = false
-                allChecked = false
-                printToColor(translate("MESSAGE_BASE_STARTING_TILE_NOT_COMPATIBLE_WITH_WOF"), sPlayer, ERROR_COLOR)
-            end
+        --the Wheel of Fortune replaces a selected starting tile that cannot be combined with it
+        if key == 'StartingTileWoF' and value == true and not isCompatibleStartingTile('StartingTileWoF') then
+            printToColor(translate("MESSAGE_BASE_STARTING_TILE_NOT_COMPATIBLE_WITH_WOF"), sPlayer, ERROR_COLOR)
+            removeIncompatibleStartingTiles('StartingTileWoF')
         end
-        if valid then
-            self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = label})
-            Global.call('setControlPanelState', {key = key, value = value})
-        end
+        self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = label})
+        Global.call('setControlPanelState', {key = key, value = value})
     end
 
 end
@@ -573,79 +510,32 @@ function onWoFOptionToggle(sPlayer, option)
     onCheckboxToggle(sPlayer, option, AllCheckboxButtonGroups)
 end
 
-function onFlierAllToggle(Object, sPlayer)
-    onAllButtonToggle(sPlayer, 'FlierAll')
+function onCatapultAllToggle(Object, sPlayer)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
+    --onAllButtonToggle(sPlayer, 'CatapultAll')
 end
 
-function onFlierTilesToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'FlierTiles', AllCheckboxButtonGroups)
+function onCatapultTilesToggle(Object, sPlayer)
+    onCheckboxToggle(sPlayer, 'CatapultTiles', AllCheckboxButtonGroups)
 end
 
-function onFlierFlierToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'FlierFlier', AllCheckboxButtonGroups)
+function onCatapultKnockOutToggle(Object, sPlayer)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
+    --onCheckboxToggle(sPlayer, 'CatapultKnockOut', AllCheckboxButtonGroups)
 end
 
-function onMessagesAllToggle(Object, sPlayer)
-    onAllButtonToggle(sPlayer, 'MessagesAll')
+function onCatapultSeductionToggle(Object, sPlayer)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
+    --onCheckboxToggle(sPlayer, 'CatapultSeduction', AllCheckboxButtonGroups)
 end
 
-function onMessagesMessagesToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'MessagesMessages', AllCheckboxButtonGroups)
+function onCatapultTargetToggle(Object, sPlayer)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
+    --onCheckboxToggle(sPlayer, 'CatapultTarget', AllCheckboxButtonGroups)
 end
 
-function onMessagesMessengerToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'MessagesMessenger', AllCheckboxButtonGroups)
-end
-
-function onFerriesAllToggle(Object, sPlayer)
-    onAllButtonToggle(sPlayer, 'FerriesAll')
-end
-
-function onFerriesTilesToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'FerriesTiles', AllCheckboxButtonGroups)
-end
-
-function onFerriesFerriesToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'FerriesFerries', AllCheckboxButtonGroups)
-end
-
-function onGoldminesAllToggle(Object, sPlayer)
-    onAllButtonToggle(sPlayer, 'GoldminesAll')
-end
-
-function onGoldminesTilesToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'GoldminesTiles', AllCheckboxButtonGroups)
-end
-
-function onGoldminesGoldToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'GoldminesGold', AllCheckboxButtonGroups)
-end
-
-function onMnWAllToggle(Object, sPlayer)
-    onAllButtonToggle(sPlayer, 'MnWAll')
-end
-
-function onMnWTilesToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'MnWTiles', AllCheckboxButtonGroups)
-end
-
-function onMnWMageToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'MnWMage', AllCheckboxButtonGroups)
-end
-
-function onMnWWitchToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'MnWWitch', AllCheckboxButtonGroups)
-end
-
-function onRobbersAllToggle(Object, sPlayer)
-    onAllButtonToggle(sPlayer, 'RobbersAll')
-end
-
-function onRobbersTilesToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'RobbersTiles', AllCheckboxButtonGroups)
-end
-
-function onRobbersRobbersToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'RobbersRobbers', AllCheckboxButtonGroups)
+function onCatapultCatchToggle(Object, sPlayer)
+    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
+    --onCheckboxToggle(sPlayer, 'CatapultCatch', AllCheckboxButtonGroups)
 end
 ----#include !\TTSCarcassonne\scripts\control_panel_page_4

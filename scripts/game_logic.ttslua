@@ -1,5 +1,8 @@
 --This file contains various, mostly unorganized, game logic of Carcassonne
 
+-- private functions
+local getWheelCenterPosition, scoreSummaryFieldName, startAnimation
+
 --checks if the person pressing the control panel buttons is an admin, and that the game is not already running
 function checkControlPanelPrivileges(player)
     if gameIsActive() then
@@ -34,9 +37,7 @@ end
 function checkGameButtonPrivileges(player)
     local PPlayer = Player[player]
     if PPlayer ~= nil then
-        if PPlayer.admin or
-        (currentMiniTurn ~= nil and (player == activePlayers[currentMiniTurn] or player == getCurrentPlayerOwner())) or
-        (currentMiniTurn == nil and (player == activePlayers[currentPlayer] or player == getCurrentPlayerOwner())) then
+        if PPlayer.admin or isActingPlayer(player) then
             return true
         else
             broadcastToColor(translate("MESSAGE_NO_BUTTON_PERMISSIONS"), player, ERROR_COLOR)
@@ -55,7 +56,17 @@ function setControlPanelState(p)
     controlPanelSettings[p.key] = p.value
 end
 
+--monastery replacement that is selected automatically with a language
+LANGUAGE_MONASTERY_REPLACEMENTS = {['nl-NL'] = 'MiNBTiles', ['ja-JP'] = 'JBTiles'}
+
 function languageChanged()
+    --the control panel pages are states of one object, so page 6 reads these settings when it is shown
+    local replacement = LANGUAGE_MONASTERY_REPLACEMENTS[controlPanelSettings['currentLanguage']]
+    if replacement ~= nil then
+        for _, key in ipairs({'MiGTiles', 'MiNBTiles', 'JBTiles', 'RFCTiles'}) do
+            controlPanelSettings[key] = (key == replacement) or (controlPanelSettings['MonasteryMixTypes'] and controlPanelSettings[key])
+        end
+    end
     self.UI.setAttribute("AICalculationLabel", "text", translate("UI_AI_CALCULATING"))
     buttonBoard.clearButtons()
     initializeButtons()
@@ -88,68 +99,13 @@ function endTurn()
         --if tileStack == nil and finalTile_GUID == nil then
         --    allGameMessage("The game is over. Calculate the final score by pressing the End Game button. (If this was unexpected, it could be because the tile stack was taken apart or manually stacked wrong)", NEUTRAL_COLOR)
         --else
-            if lastPlacedTileX ~= nil and tileGrid[lastPlacedTileX][lastPlacedTileZ].tile_guid == finalRiverTile_GUID then
-                --The main tile stack can be freed up
-                riverHandleFinalTile()
-                if controlPanelSettings['PnDDragon'] and tileGrid[lastPlacedTileX][lastPlacedTileZ].tile_guid == EXPANSION_BAGS['RiverII'].contents['RiverLakeTile'].guid then
-                    --Dragon has to be played by player and placement of lake can't be automated
-                elseif not controlPanelSettings['RiverMixAll'] then
-                    --If the river tiles aren't already mixed up, automatically place the lake tile so it
-                    --doesn't have to "waste" a player's turn (and require skipping back to that player)
-                    riverAddLakeTile(lastPlacedTileX, lastPlacedTileZ, tileGrid[lastPlacedTileX][lastPlacedTileZ])
-                end
-            end
-
-            --Bridges, Castles & Bazaars: the auction and the bazaar round decide who plays next
-            if BCnBEndTurn() then return end
+            --an expansion may decide who plays next (the bazaar round of Bridges, Castles & Bazaars)
+            if anyHook('endTurn') then return end
 
             --Next player's turn
-            currentPlayer = currentPlayer + 1
-            if currentPlayer > #activePlayers then
-                currentPlayer = 1
-            end
-
-            turnState = 'begin turn' --in case skip turn was pressed, go to the beginning from every state
-            return stateHandler()
+            passTurnTo(currentPlayer % #activePlayers + 1)
+            return gotoState('begin turn') --in case skip turn was pressed, go to the beginning from every state
         --end
-    end
-end
-
---if the current player is a hotseat player, return the owner
-function getCurrentPlayerOwner()
-    if currentPlayer == nil then return nil end
-    local player
-    if currentMiniTurn ~= nil and controlPanelSettings[activePlayers[currentMiniTurn] .. 'Control'] ~= nil then
-        player = controlPanelSettings[activePlayers[currentMiniTurn] .. 'Control']
-    end
-    if currentMiniTurn == nil and controlPanelSettings[activePlayers[currentPlayer] .. 'Control'] ~= nil then
-        player = controlPanelSettings[activePlayers[currentPlayer] .. 'Control']
-    end
-    return player
-end
-
---gets the owner of this seat or hotseat
-function getPlayerOwner(player)
-    if player == nil then return nil end
-    local owner = player
-    if currentMiniTurn ~= nil and controlPanelSettings[player .. 'Control'] ~= nil then
-        owner = controlPanelSettings[player .. 'Control']
-    end
-    if currentMiniTurn == nil and controlPanelSettings[player .. 'Control'] ~= nil then
-        owner = controlPanelSettings[player .. 'Control']
-    end
-    return owner
-end
-
---gets the name of the person/AI controlling this color
-function getPlayerOwnerName(color)
-    local owner = getPlayerOwner(color)
-    if owner:sub(1,2) == 'AI' then
-        return owner
-    elseif Player[owner].steam_name == nil then
-        return "no one"
-    else
-        return Player[owner].steam_name
     end
 end
 
@@ -197,7 +153,7 @@ function startGameButton(object, sPlayer)
         end
         local hasTileStack = false
         for controlPanelSetting, settingOn in pairs(controlPanelSettings) do
-            if settingOn and table.contains({'BaseTiles','InCTiles','TnBTiles','PnDTiles','TowerTiles','AnMTiles','KnRBTiles','CultTiles','CatapultTiles','BCnBTiles','HnSTiles','WoFTiles','WoFWheelTiles','FlierTiles','FerriesTiles','GoldminesTiles'}, controlPanelSetting) then
+            if settingOn and table.contains({'BaseTiles','BaseOldTiles','InCTiles','TnBTiles','PnDTiles','TowerTiles','AnMTiles','KnRBTiles','CultTiles','CatapultTiles','BCnBTiles','HnSTiles','WoFTiles','WoFWheelTiles','FlierTiles','FerriesTiles','GoldminesTiles'}, controlPanelSetting) then
                 hasTileStack = true
             end
         end
@@ -237,8 +193,7 @@ function endGameButton(object, sPlayer)
         buttonBoard.editButton(endGameButtonParam)
       	clearArbitraryButtons(true)
         if scoring ~= true then
-            turnState = 'game over - prompt moving from carcassonne'
-            return stateHandler()
+            return gotoState('game over - prompt moving from carcassonne')
         end
     end
 end
@@ -252,13 +207,7 @@ function initializeScoreSummary()
         scoreSummary[player_color]['Cloister'] = 0
         scoreSummary[player_color]['Individual Points'] = 0
         scoreSummary[player_color]['Shared Points'] = 0
-        TnBInitializeScoreSummary(scoreSummary[player_color])
-        HaSInitializeScoreSummary(scoreSummary[player_color])
-        PnDInitializeScoreSummary(scoreSummary[player_color])
-        KnRBInitializeScoreSummary(scoreSummary[player_color])
-        goldInitializeScoreSummary(scoreSummary[player_color])
-        towerInitializeScoreSummary(scoreSummary[player_color])
-        BCnBInitializeScoreSummary(scoreSummary[player_color])
+        runHooks('initializeScoreSummary', scoreSummary[player_color])
         if pigIsEnabled() then
             scoreSummary[player_color]['Wheel'] = 0
         end
@@ -430,51 +379,7 @@ end
 --create a table of all features containing neutral figures, such as sheep tokens
 function getActiveNeutralFigures()
     activeNeutralFigures = {}
-    HaSGetActiveSheep(activeNeutralFigures)
-end
-
---tileConnectsToSide
--- params:
---  obj: tile 1
---  int: rotation 1 (rotation of the tile)
---  int: which side of the first tile is being checked
---  obj: tile 2
---  int: rotation 2
--- returns:
---  bool: true if they match
-function tileConnectsToSide(t1, r1, n1, t2, r2)
-    local t1Data = getTileDataForTile(t1)
-    local t2Data = getTileDataForTile(t2)
-    s1 = t1Data.sides[(3 + n1 - r1) % 4 + 1]
-    s2 = t2Data.sides[(3 + n1 - r2 + TILE_180_ROTATION) % 4 + 1]
-    --debugMessage(2, "s1(" .. (3 + n1 - r1) % 4 + 1 .. "): " .. s1 .. " s2(" .. (3 + n1 - r2 + TILE_180_ROTATION) % 4 + 1 .. "): " .. s2)
-    if s1 == 'Abbey' or s2 == 'Abbey' then return true end
-
-    local splits1 = string.split(s1, "/")
-    if #splits1 == 1 then
-        if s1 == s2 then return true else return false end
-    else
-        local splits2 = string.split(s2, "/")
-        if #splits2 == 1 then return false end
-        if splits1[1] == splits2[2] and splits1[2] == splits2[1] then return true else return false end
-    end
-end
-
---tileGridOccupied
--- params:
---  int: x grid index
---  int: z grid index
--- returns:
---  bool: true if occupied
-function tileGridOccupied(x, z)
-    if tileGrid[x] == nil or tileGrid[x][z] == nil then return false else return true end
-end
-
---How a figure placed at this position should be rotated
-function getPositionYawRotation(position, figureYRotation)
-    if position < 5 then return (position - 1 + TILE_STANDARD_ROTATION) * 90
-    elseif position < 13 then return (math.floor((position - 5) / 2) + TILE_STANDARD_ROTATION) * 90
-    else return figureYRotation + (TILE_STANDARD_ROTATION * 90) end
+    runHooks('collectNeutralFigures', activeNeutralFigures)
 end
 
 --check for features that have been added to, including:
@@ -488,8 +393,7 @@ function checkAddedTileSpecialFigureExtensions()
             if featureList[addedFeatureNum].nameOfFeature ~= 'Abbey' then --do not give give sheep/extra builder tile (CAR ref 149)
                 for _, figure in ipairs(activeFigures[addedFeatureNum].specialFigures) do
                     if figure.getVar('owner') == activePlayers[currentPlayer] then
-                        HaSShepherdCheckAddedTileFeature(figure, featureList[addedFeatureNum].nameOfFeature)
-                        TnBBuilderCheckAddedTileFeature(figure, featureList[addedFeatureNum].nameOfFeature)
+                        runHooks('specialFigureExtended', figure, featureList[addedFeatureNum].nameOfFeature)
                     end
                 end
             end
@@ -624,33 +528,26 @@ end
 
 function resolvePlague()
     getActiveFigures()
-    while true do
-        if currentMiniTurn == nil then
-            currentMiniTurn = currentPlayer
-        else
-            currentMiniTurn = currentMiniTurn + 1
-            if currentMiniTurn > #activePlayers then currentMiniTurn = 1 end
-            if currentMiniTurn == currentPlayer then break end
-        end
+    while miniTurnNextPlayer() do
         local removableFigures = {}
         for featureNum, figures in pairs(activeFigures) do
             if string.sub(featureList[featureNum].nameOfFeature,1,6) ~= 'Crown-' and string.sub(featureList[featureNum].nameOfFeature,1,8) ~= 'Quarter-' then
                 for _, follower in ipairs(figures.followers) do
-                    if follower.getVar('owner') == activePlayers[currentMiniTurn] then
+                    if follower.getVar('owner') == actingPlayer() then
                         table.insert(removableFigures, follower)
                     end
                 end
             end
         end
         if #removableFigures == 0 then
-            allGameMessage({"MESSAGE_WHEEL_PLAGUE_PLAYER_SKIPPED", {'{p1}', getPlayerOwnerName(activePlayers[currentMiniTurn])}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
+            allGameMessage({"MESSAGE_WHEEL_PLAGUE_PLAYER_SKIPPED", {'{p1}', getPlayerOwnerName(actingPlayer())}}, player_color_tints[actingPlayer()], actingPlayer())
         elseif #removableFigures == 1 then
-            allGameMessage({"MESSAGE_WHEEL_PLAGUE_FOLLOWER_AUTOMATICALLY_REMOVED", {'{p1}', getPlayerOwnerName(activePlayers[currentMiniTurn])}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
+            allGameMessage({"MESSAGE_WHEEL_PLAGUE_FOLLOWER_AUTOMATICALLY_REMOVED", {'{p1}', getPlayerOwnerName(actingPlayer())}}, player_color_tints[actingPlayer()], actingPlayer())
             table.insert(removedFigures, {guid=removableFigures[1].getGUID(), winner=false})
             removeDependentFigures(removableFigures[1])
             return returnFigures()
         else
-            allGameMessage({"MESSAGE_WHEEL_PLAGUE_PROMPT", {'{p1}', getPlayerOwnerName(activePlayers[currentMiniTurn])}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
+            allGameMessage({"MESSAGE_WHEEL_PLAGUE_PROMPT", {'{p1}', getPlayerOwnerName(actingPlayer())}}, player_color_tints[actingPlayer()], actingPlayer())
             for _, follower in ipairs(removableFigures) do
                 local plaguedFollowerButtonParam = {
                    index = 1, label = translate("BUTTON_LABEL_RETURN_FOLLOWER"), click_function = 'plaguedFollowerButton',
@@ -661,7 +558,6 @@ function resolvePlague()
             return
         end
     end
-    currentMiniTurn = nil
     return nextState('next')
 end
 
@@ -723,7 +619,7 @@ end
 --check for special actions to take when the latest tile has added to or finished a feature
 function checkAddedTileFeatureExtensions()
 
-    KnRBCheckFeatureInitialize()
+    runHooks('featureCheckBegin')
 
     local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[lastPlacedTileX][lastPlacedTileZ].tile_guid))
     local specialFeatures = tileData.specialFeatures
@@ -748,41 +644,46 @@ function checkAddedTileFeatureExtensions()
         if featureNum ~= nil and not featureVisited[featureNum] then
             local feature = featureList[featureNum]
             if feature.numOpenings == 0 then --if the feature is complete (no openings)
-                --since there is a chance of the player breaking the new city or road record twice, wait until afterwards to award the token
-                KnRBCheckFeatureMap(feature)
-
-                --unlike the above, can immediately award trade tokens
-                TnBCheckFeatureMap(feature)
-
+                runHooks('featureCompleted', feature)
                 statsHandleFeatureComplete(feature)
             end
             featureVisited[featureNum] = true
         end
     end
 
-    KnRBCheckFeature()
+    runHooks('featureCheckEnd')
+end
+
+--height of the buttons that prompt for a figure: low, so a held figure is less often drawn onto them.
+--Expansions that raise figures (bridges) may raise it (hook figurePromptHeight)
+function figurePromptHeight()
+    return foldHooks('figurePromptHeight', FLOATING_BUTTON_HEIGHT_LOW)
 end
 
 --events that should occur after placing a valid tile
 function displayFigureButtons()
     local labelButtonParam = {
        index = 1, label = translate("BUTTON_LABEL_PROMPT_PLACE_FIGURE"), click_function = 'doNothing',
-       position = {x=0, y=FLOATING_BUTTON_HEIGHT, z=1.8}, width = 0, height=0, font_size = 200, function_owner = nil
+       position = {x=0, y=figurePromptHeight(), z=1.8}, width = 0, height=0, font_size = 200, function_owner = nil
     }
     createNormalizedArbitraryButton({x=-lastPlacedTileX * TILE_SPACING + MIDDLE_OFFSET.x, y=TABLE_SURFACE_Y, z=lastPlacedTileZ * TILE_SPACING - MIDDLE_OFFSET.z}, labelButtonParam, true)
     local skipFigureButtonParam = {
        index = 2, label = translate("BUTTON_LABEL_SKIP_PLACING_FIGURE"), click_function = 'skipFigureButton',
-       position = {x=0, y=FLOATING_BUTTON_HEIGHT, z=2.5}, width = 1400, height=600, font_size = 200, function_owner = nil
+       position = {x=0, y=figurePromptHeight(), z=2.5}, width = 1400, height=600, font_size = 200, function_owner = nil
     }
     createNormalizedArbitraryButton({x=-lastPlacedTileX * TILE_SPACING + MIDDLE_OFFSET.x, y=TABLE_SURFACE_Y, z=lastPlacedTileZ * TILE_SPACING - MIDDLE_OFFSET.z}, skipFigureButtonParam, true)
-    PnDDisplaySeducedKnightsButton()
+    runHooks('figurePromptShown', false)
+    runHooks('displayFigureButtons')
     for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
         if obj.getVar('figureName') == 'Abbot' and obj.getVar('owner') == activePlayers[currentPlayer] then
             local xIndex, zIndex, _, _ = getFigureTileLocation(obj)
             if tileGridOccupied(xIndex, zIndex) then
+                --on the abbot's head, slightly away from the player
+                local bounds = obj.getBounds()
+                local headHeight = bounds.center.y + bounds.size.y / 2 - obj.getPosition().y + 0.05
                 local retrieveAbbotButtonParam = {
                    index = 1, label = translate("BUTTON_LABEL_RETRIEVE_ABBOT"), click_function = 'retrieveAbbotButton',
-                   position = {x=0, y=FLOATING_BUTTON_HEIGHT_LOW, z=1.0}, width = 1400, height=600, font_size = 200, function_owner = nil
+                   position = {x=0, y=headHeight, z=-0.3}, width = 1400, height=600, font_size = 200, function_owner = nil
                 }
                 createNormalizedButton(obj, retrieveAbbotButtonParam, true)
                 currentPlayerAbbot = obj.getGUID()
@@ -796,23 +697,21 @@ end
 function displayPhantomButtons()
     local labelButtonParam = {
        index = 1, label = translate("BUTTON_LABEL_PROMPT_PLACE_PHANTOM"), click_function = 'doNothing',
-       position = {x=0, y=FLOATING_BUTTON_HEIGHT, z=1.8}, width = 0, height=0, font_size = 200, function_owner = nil
+       position = {x=0, y=figurePromptHeight(), z=1.8}, width = 0, height=0, font_size = 200, function_owner = nil
     }
     createNormalizedArbitraryButton({x=-lastPlacedTileX * TILE_SPACING + MIDDLE_OFFSET.x, y=TABLE_SURFACE_Y, z=lastPlacedTileZ * TILE_SPACING - MIDDLE_OFFSET.z}, labelButtonParam, true)
     local skipFigureButtonParam = {
        index = 2, label = translate("BUTTON_LABEL_SKIP_PHANTOM"), click_function = 'skipFigureButton',
-       position = {x=0, y=FLOATING_BUTTON_HEIGHT, z=2.5}, width = 1400, height=600, font_size = 200, function_owner = nil
+       position = {x=0, y=figurePromptHeight(), z=2.5}, width = 1400, height=600, font_size = 200, function_owner = nil
     }
     createNormalizedArbitraryButton({x=-lastPlacedTileX * TILE_SPACING + MIDDLE_OFFSET.x, y=TABLE_SURFACE_Y, z=lastPlacedTileZ * TILE_SPACING - MIDDLE_OFFSET.z}, skipFigureButtonParam, true)
+    runHooks('figurePromptShown', false)
 end
 
 --creates a button, which is rotated according to the object's current rotation, so that the buttons always face up and towards the active player
 --The positions of the buttons are also rotated to ignore the rotation of the object
 function createNormalizedButton(obj, params, rotateToPlayer, customRotation)
-    local player = activePlayers[currentPlayer]
-    if currentMiniTurn ~= nil then
-        player = activePlayers[currentMiniTurn]
-    end
+    local player = actingPlayer()
     if controlPanelSettings[player .. 'Control'] ~= nil then
         player = controlPanelSettings[player .. 'Control']
     end
@@ -846,10 +745,7 @@ function createNormalizedButton(obj, params, rotateToPlayer, customRotation)
 end
 
 function createNormalizedArbitraryButton(pivot_point, params, rotateToPlayer)
-    local player = activePlayers[currentPlayer]
-    if currentMiniTurn ~= nil then
-        player = activePlayers[currentMiniTurn]
-    end
+    local player = actingPlayer()
     if controlPanelSettings[player .. 'Control'] ~= nil then
         player = controlPanelSettings[player .. 'Control']
     end
@@ -895,8 +791,13 @@ function retrieveAbbotButton(object, sPlayer)
             local closestTilePosition = findClosestTilePosition(xIndex, zIndex, xPosition, zPosition)
             local nameOfFeature = getTileFeatureName(tile, closestTilePosition)
             getFeatureComponents(xIndex, zIndex, closestTilePosition, 2, true)
-            if nameOfFeature == 'Garden' or nameOfFeature == 'Cloister' or nameOfFeature == 'Abbey' then
+            if nameOfFeature == 'Garden' or table.contains(CLOISTER_FEATURES, nameOfFeature) then
                 score = #traversedTileCoords
+                local priorScore = anyHook('priorScore', {object}, nameOfFeature, xIndex, zIndex)
+                if priorScore then
+                    score = priorScore
+                    runHooks('markScoredFeature', {object}, nameOfFeature, xIndex, zIndex)
+                end
                 local player = object.getVar('owner')
                 allGameMessage({"MESSAGE_ABBOT_RETRIEVE", {'{p1}', getPlayerOwnerName(player)}, {'{n1}', score}, {'{s1}', translate(nameOfFeature)}}, player_color_tints[player])
                 statsScoredFeatures(player, nameOfFeature, false, {object}, nil, nil, score, score)
@@ -921,20 +822,6 @@ function retrieveAbbotButton(object, sPlayer)
     allErrorMessage({"MESSAGE_ABBOT_INVALID_FEATURE"}, activePlayers[currentPlayer])
 end
 
-function returnFollowerButton(object, sPlayer)
-    if checkGameButtonPrivileges(sPlayer) then
-        --although we later remove these buttons, there is a slight delay during the figure removal, so we remove them now
-        clearArbitraryButtons(true)
-        for _, prisoner in ipairs(prisonersOfOtherPlayer) do
-            prisoner.clearButtons()
-        end
-
-        table.insert(removedFigures, {guid=object.getGUID(), winner=false})
-        allGameMessage({"MESSAGE_TOWER_EXCHANGE", {'{c1}', object.getDescription()}, {'{f1}', object.getName()}}, player_color_tints[object.getVar('owner')])
-        return nextState('return followers')
-    end
-end
-
 --adds any special figures that were dependent on this figure to the removed figure list
 function removeDependentFigures(object)
     local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(object)
@@ -952,7 +839,7 @@ function removeDependentFigures(object)
     end
     if followersCount == 0 then
         for _, figure in ipairs(traversedSpecialFigures) do
-            if TnBIsDependentFigure(figure) and figure.getVar('owner') == object.getVar('owner') then
+            if anyHook('isDependentFigure', figure) and figure.getVar('owner') == object.getVar('owner') then
                 table.insert(removedFigures, {guid=figure.getGUID(), winner=false})
                 allGameMessage({"MESSAGE_DEPENDENT_FIGURE_REMOVED", {'{p1}', getPlayerOwnerName(figure.getVar('owner'))}, {'{f1}', figure.getName()}}, player_color_tints[object.getVar('owner')])
             end
@@ -962,12 +849,13 @@ end
 
 function clearFigureOptions()
     clearArbitraryButtons(true)
-    flierClear()
-    PnDFairyClear()
+    runHooks('clearFigureOptions')
 end
 
 function clearArbitraryButtons(alsoClearHighlights)
-    allPrisoners = towerGetPrisoners()
+    --figures whose buttons stay (the prisoners of the tower and their ransom buttons)
+    local keepers = {}
+    runHooks('collectButtonKeepers', keepers)
     for _, object in ipairs(getAllObjects()) do
         if isCardObject(object) then
             if alsoClearHighlights then
@@ -975,16 +863,7 @@ function clearArbitraryButtons(alsoClearHighlights)
             end
             object.clearButtons()
         elseif table.contains(FOLLOWER_TYPES, object.getVar('figureName')) or table.contains(SPECIAL_FIGURE_TYPES, object.getVar('figureName')) then
-            local isPrisoner = false
-            for player, prisoners in pairs(allPrisoners) do
-                for _, prisoner in ipairs(prisoners) do
-                    if prisoner == object then
-                        isPrisoner = true
-                        break
-                    end
-                end
-            end
-            if not isPrisoner then
+            if not keepers[object] then
                 object.highlightOff()
                 object.clearButtons()
             end
@@ -999,8 +878,7 @@ function clearArbitraryButtons(alsoClearHighlights)
     if currentPlayerAbbot ~= nil then
         getObjectFromGUID(currentPlayerAbbot).clearButtons()
     end
-    PnDClearSeducedKnightsButtons()
-    HaSClearShepherdButtons()
+    runHooks('clearButtons')
     getObjectFromGUID(BUTTON_ANCHOR_GUID).clearButtons()
 end
 
@@ -1019,7 +897,7 @@ function scoreFeatures()
     local gameover = not gameIsActive()
     local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
     for _, obj in ipairs(objs) do
-        if (table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) or (gameover and obj.getVar('figureName') == 'Barn')) and not BCnBIsCastleFigure(obj) then
+        if (table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) or (gameover and obj.getVar('figureName') == 'Barn')) and not anyHook('isOffBoardFigure', obj) then
             if not table.contains(followersScored, obj) then
                 local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(obj)
                 if tileGridOccupied(xIndex, zIndex) then
@@ -1049,9 +927,16 @@ function scoreFeatures()
                             featureFollowers = activeFigures[featureNum].followers
                             featureSpecialFigures = activeFigures[featureNum].specialFigures
                         end
-                        --a completed small city may become a castle instead (Bridges, Castles & Bazaars)
-                        if featureComplete and not gameover and BCnBOfferCastle(featureNum, featureFollowers) then
+                        --which followers take part in this scoring (special monasteries: monks and priors are scored separately)
+                        featureFollowers = foldHooks('scoringFollowers', featureFollowers, nameOfFeature, xIndex, zIndex)
+                        --the feature may be used otherwise instead (a completed small city may become a castle)
+                        if anyHook('interceptFeatureScoring', featureNum, featureFollowers, featureComplete, gameover) then
                             return
+                        end
+                        --the score of claustral priors (nil if there are none)
+                        local priorScore = nil
+                        if table.contains(CLOISTER_FEATURES, nameOfFeature) then
+                            priorScore = anyHook('priorScore', featureFollowers, nameOfFeature, xIndex, zIndex)
                         end
 
                         local followerCounts = {}
@@ -1111,9 +996,8 @@ function scoreFeatures()
                             if figure.getVar('figureName') == 'Pig' then hasPig[figure.getVar('owner')] = true end
                             if figure.getVar('figureName') == 'Barn' then
                                 hasBarn = true
-                                if AnMIsNewBarn(figure) then
+                                if anyHook('consumeNewBarn', figure) then
                                     hasNewBarn = true
-                                    AnMClearNewBarn()
                                 end
                                 --recalculate "follower count" with only barns. Technically they aren't followers but it was easier in code.
                                 if #featureFollowers == 0 then
@@ -1190,6 +1074,11 @@ function scoreFeatures()
                                     score = 0
                                 end
                             end
+                        elseif priorScore then
+                            --the claustral priors of a monastery mini expansion are only scored at the end of the game
+                            featureComplete = false
+                            score = priorScore
+                            numElements = score
                         elseif table.contains(CLOISTER_FEATURES, nameOfFeature) then
                             score = featureList[featureNum].numTiles
                             numElements = score
@@ -1231,7 +1120,7 @@ function scoreFeatures()
                                                             for _, object in ipairs(objs) do
                                                                 if table.contains(FOLLOWER_TYPES, object.getVar('figureName')) then
                                                                     local objectXIndex, objectZIndex, xPosition, zPosition = getFigureTileLocation(object)
-                                                                    if objectXIndex == xIndex + x and objectZIndex == zIndex + z then
+                                                                    if objectXIndex == xIndex + x and objectZIndex == zIndex + z and not anyHook('isPrior', object, 'Cloister', objectXIndex, objectZIndex) then
                                                         				local nestedClosestTilePosition = findClosestTilePosition(xIndex + x, zIndex + z, xPosition, zPosition)
                                                                         if nestedClosestTilePosition == i + 12 then
                                                                             object.setLock(false)
@@ -1261,10 +1150,14 @@ function scoreFeatures()
                             score = featureList[featureNum].numTiles
                             numElements = score
                         end
+                        --expansions change the points of the feature (the mage and the witch)
+                        score = foldHooks('modifyFeatureScore', score, featureNum, nameOfFeature, gameover or featureComplete)
                         local numPlayersScoring = 0
                         for player, value in pairs(followerCounts) do
                             numPlayersScoring = numPlayersScoring+1
                         end
+                        --the points each player scored for this feature
+                        local scoredPoints = {}
                         for player, value in pairs(followerCounts) do
                             if nameOfFeature ~= 'Carcassonne' and string.sub(nameOfFeature,1,8) ~= 'Quarter-' and string.sub(nameOfFeature,1,6) ~= 'Crown-' and nameOfFeature ~= 'Tower Foundation' and string.sub(nameOfFeature,1,6) ~= 'Flier' then
                                 if gameover or featureComplete or (nameOfFeature == 'Field' and hasBarn and #featureFollowers > 0) or (gameover and hasBarn and #featureFollowers == 0) then
@@ -1287,12 +1180,13 @@ function scoreFeatures()
                                             if containsPigHerd and #featureFollowers > 0 then -- CAR pg 67 ref 194
                                                 scoreMultiplier = scoreMultiplier + 1
                                             end
-                                            --castles are worth 1 point more than a city (Bridges, Castles & Bazaars)
-                                            playerScore = score * scoreMultiplier + BCnBCastlesInField(featureNum)
+                                            --features that count for more than a city (castles)
+                                            playerScore = score * scoreMultiplier + foldHooks('fieldBonus', 0, featureNum)
                                         end
                                         allGameMessage({"MESSAGE_SCORE", {'{p1}', getPlayerOwnerName(player)}, {'{n1}', playerScore}, {'{f1}', translate(nameOfFeature)}}, player_color_tints[player]) -- .. " with a strength of " .. value .. " followers", player_color_tints[player])
                                         statsScoredFeatures(player, nameOfFeature, featureComplete, featureFollowers, featureSpecialFigures, featureList[featureNum].specialFeatures, playerScore, numElements)
                                         scorePoints(player, nameOfFeature, playerScore, numPlayersScoring <= 1)
+                                        scoredPoints[player] = playerScore
                                     elseif value > 0 then
                                         --allGameMessage(player .. " did not score any points with a strength of only " .. value .. " followers", player_color_tints[player])
                                     elseif topWeight == 0 and hasMayor[player] then
@@ -1300,6 +1194,11 @@ function scoreFeatures()
                                     end
                                 end
                             end
+                        end
+                        --hook featureScored(featureNum, nameOfFeature, scoredPoints, gameover): a feature scored points
+                        --(scoredPoints: points by player), e.g. for the teacher of The School
+                        if next(scoredPoints) ~= nil then
+                            runHooks('featureScored', featureNum, nameOfFeature, scoredPoints, gameover)
                         end
                         for _, follower in ipairs(featureFollowers) do
                             if not table.contains(followersScored, follower) then
@@ -1318,25 +1217,10 @@ function scoreFeatures()
                                 --The following is only used to check for traversedGoldBars
                                 getFeatureComponents(xIndex, zIndex, closestTilePosition, 2, true)
                                 for _, follower in ipairs(featureFollowers) do
-                                    local eligibleFollowers = PnDFairyEligibleFollowers()
-                                    for _, eligibleFollower in ipairs(eligibleFollowers) do
-                                        if eligibleFollower == follower then
-                                            allGameMessage({"MESSAGE_SCORE_FAIRY_FINISH", {'{p1}', getPlayerOwnerName(eligibleFollower.getVar('owner'))}, {'{f1}', eligibleFollower.getName()}}, player_color_tints[eligibleFollower.getVar('owner')])
-                                            scorePoints(eligibleFollower.getVar('owner'), 'Fairy', 3, true)
-                                        end
-                                    end
-                                    AnMSetWagonOwner(follower, featureNum)
                                     local winner = false
                                     if topWeight > 0 and followerCounts[follower.getVar('owner')] >= topWeight and score > 0 then winner = true end
-                                    if winner and nameOfFeature ~= 'Field' and #traversedGoldBars > 0 then
-                                        if scoringRewards['Gold'] == nil then scoringRewards['Gold'] = {} end
-                                        for _, gold in ipairs(traversedGoldBars) do
-                                            if scoringRewards['Gold'][gold.getGUID()] == nil then scoringRewards['Gold'][gold.getGUID()] = {} end
-                                            if not table.contains(scoringRewards['Gold'][gold.getGUID()], follower.getVar('owner')) then
-                                                table.insert(scoringRewards['Gold'][gold.getGUID()], follower.getVar('owner'))
-                                            end
-                                        end
-                                    end
+                                    --the fairy's points, a wagon that may move on, gold bars for the winners
+                                    runHooks('followerScored', follower, featureNum, nameOfFeature, winner)
                                     table.insert(removedFigures, {guid=follower.getGUID(), winner=winner})
                                     follower.setLock(false)
                                     follower.use_gravity = false
@@ -1364,6 +1248,9 @@ function scoreFeatures()
                                         praiseFiguresCameraFocus(false)
                                     end
                                     getFeatureComponents(xIndex, zIndex, closestTilePosition, 2, true)
+                                    if table.contains(CLOISTER_FEATURES, nameOfFeature) then
+                                        runHooks('markScoredFeature', featureFollowers, nameOfFeature, xIndex, zIndex)
+                                    end
                                     Timer.create({identifier=os.clock(), function_name='praiseFigures', function_owner=nil, parameters=nil, delay=0.9})
                                 else
                                     returnFigures()
@@ -1377,21 +1264,12 @@ function scoreFeatures()
         end
     end
     if gameover then --do possessions now
-        --TODO: Find a way to loop over the trade tokens without recommuting their values
-        if TnBScoreFeatures('Wine Token') then
-            return
-        end
-        if TnBScoreFeatures('Wheat Token') then
-            return
-        end
-        if TnBScoreFeatures('Cloth Token') then
-            return
-        end
-        if goldScoreFeatures() then
+        --each scored possession is praised and returned, then the scoring starts over (it finds nothing new)
+        if anyHook('scoreGameEndPossessions') then
             return
         end
         resetTraversal()
-        KnRBScoreFeature()
+        runHooks('scoreGameEndBonuses')
     end
     scoring = false
     followersScored = {}
@@ -1434,9 +1312,7 @@ function scoreFeatures()
                 end
                 statsMessage = statsMessage .. translate(scoreSummaryFieldName(field)) .. ": " .. value .. valuePercentage .. "\n"
             end
-            for field, value in pairs(additionalPlayerStats[player]) do
-                statsMessage = statsMessage .. translate(field) .. ": " .. value .. "\n"
-            end
+            statsMessage = statsMessage .. statsPlayerSummary(player)
 
             allGameMessage(statsMessage, player_color_tints[player])
         end
@@ -1499,10 +1375,19 @@ function praiseFiguresCameraFocus(onlyWinners)
     end
 end
 
-function praiseFigures()
-    --Slightly different code path if true
-    gReturningShepherds = false
+--what happens after the figures were praised: the global function that returns them, and whether the
+--feature markers show only the scored tiles (squares, not the triangles of the completed features around them)
+local praiseReturnFunction = 'returnFigures'
+local praiseSquaresOnly = false
 
+function praiseFigures()
+    praiseFiguresThen('returnFigures', false)
+end
+
+--praises the figures in removedFigures, then calls the global function returnFunction
+function praiseFiguresThen(returnFunction, squaresOnly)
+    praiseReturnFunction = returnFunction
+    praiseSquaresOnly = squaresOnly
     startLuaCoroutine(self, 'praiseFiguresCoroutine')
 end
 
@@ -1541,7 +1426,7 @@ function praiseFiguresCoroutine()
                         if traversedFeaturePosition == 1 then
                             params.type = "BlockSquare"
                         elseif traversedFeaturePosition == 2 then
-                            if gReturningShepherds then break end
+                            if praiseSquaresOnly then break end
                             params.type = "BlockTriangle"
                         end
                         params.position = {(x * TILE_SPACING) + (traversedTileCoord.x * TILE_SPACING) - MIDDLE_OFFSET.x, TABLE_SURFACE_Y + tileHeight, (z * TILE_SPACING) + (traversedTileCoord.z * TILE_SPACING) - MIDDLE_OFFSET.z}
@@ -1561,11 +1446,7 @@ function praiseFiguresCoroutine()
             end
         end
     end
-    local returnFigureFunction = 'returnFigures'
-    if gReturningShepherds then
-        returnFigureFunction = 'HaSReturnShepherds'
-    end
-    Timer.create({identifier=os.clock(), function_name=returnFigureFunction, function_owner=nil, parameters=nil, delay=FIGURE_PRAISE_DELAY})
+    Timer.create({identifier=os.clock(), function_name=praiseReturnFunction, function_owner=nil, parameters=nil, delay=FIGURE_PRAISE_DELAY})
     return 1
 end
 
@@ -1595,12 +1476,9 @@ function returnFiguresCoroutine()
         figure_obj.interactable = true
 
         -- move the tokens away from the player possession area. It doesn't really matter where, as long as we move them so they aren't counted twice.
-        if KnRBIsFigureReturned(figure_obj) then
-            KnRBReturnFigure(figure_obj)
-        elseif TnBIsFigureReturned(figure_obj) then
-            TnBReturnFigure(figure_obj)
-        elseif goldIsFigureReturned(figure_obj) then
-            goldReturnFigure(figure_obj)
+        --tokens of expansions go back to their own container
+        if anyHook('returnFigure', figure_obj) then
+            --returned
         else
             if figurePositions[figure_obj.getVar('owner')] ~= nil and figurePositions[figure_obj.getVar('owner')][figure_obj.getGUID()] ~= nil and getObjectFromGUID(figurepad_GUIDs[figure_obj.getVar('owner')]) ~= nil then
                 local figurePad = getObjectFromGUID(figurepad_GUIDs[figure_obj.getVar('owner')])
@@ -1689,201 +1567,4 @@ function deleteMarkers()
         featureMarker.destruct()
     end
     featureMarkers = {}
-end
-
---returns the x and z index of the tile that the figure is on, as well as the relative x and z position within that tile's area
-function getFigureTileLocation(figure)
-    local xIndex = math.floor((figure.getPosition().x + MIDDLE_OFFSET.x + TILE_SPACING / 2) / TILE_SPACING)
-    local zIndex = math.floor((figure.getPosition().z + MIDDLE_OFFSET.z + TILE_SPACING / 2) / TILE_SPACING)
-    local xPosition = (figure.getPosition().x + MIDDLE_OFFSET.x) / TILE_SPACING
-    local zPosition = (figure.getPosition().z + MIDDLE_OFFSET.z) / TILE_SPACING
-    xPosition = xPosition - xIndex
-    zPosition = zPosition - zIndex
-    --height of the figure, used by findClosestPosition/findClosestTilePosition (called right after this) to tell
-    --a figure standing on a bridge from one under it (Bridges, Castles & Bazaars)
-    lastFigureTileLocationY = figure.getPosition().y
-    return xIndex, zIndex, xPosition, zPosition
-end
-
---wrapper for findClosestPosition, which rotates given coordinates to be aligned with a tile before getting the closestPosition
-function findClosestTilePosition(xIndex, zIndex, xPosition, zPosition)
-    --debugMessage(3, "finding closest feature for object at x:" .. xPosition .. " z:" .. zPosition .. " for rotation:" .. rotation)
-    local tileRotation = tileGrid[xIndex][zIndex].rotation
-    local rotatedXPosition, rotatedZPosition = rotateCoordinates(xPosition, zPosition, ((tileRotation + TILE_STANDARD_ROTATION - 1) % 4) + 1)
-
-    --a follower standing on a bridge is on the bridge's road, not on the feature under it (Bridges, Castles & Bazaars)
-    local bridgePosition = BCnBBridgePositionAt(tileGrid[xIndex][zIndex].tile_guid, rotatedXPosition, rotatedZPosition)
-    if bridgePosition ~= nil then return bridgePosition end
-
-    local position = 1
-    local closestPosition = 1
-    local closestDistance = 999 --presumably every position should be closer than this
-
-    local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
-    for a = 0, 1 do -- a==0 is for quadrants, a==1 is for octants
-        for side = 1, 4 do
-            for j = 0, a do -- should do 1 loop for quadrants, 2 loops for octants
-                if tileData.ignoredFeatures == nil or not table.contains(tileData.ignoredFeatures, position) then
-                    local x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, 5 - side)
-                    local distance = (rotatedXPosition - x) * (rotatedXPosition - x) + (rotatedZPosition - z) * (rotatedZPosition - z)
-                    --debugMessage(3, "compare to position " .. position .. ": x: " .. x .. " z: " .. z .. " distance: " .. distance)
-                    if distance < closestDistance then
-                        closestPosition = position
-                        closestDistance = distance
-                    end
-                end
-                position = position + 1
-            end
-        end
-    end
-    local specialFeatures = tileData.specialFeatures
-    if specialFeatures ~= nil then
-        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
-            if specialFeature[3] ~= nil then
-                local specialFeatureLocationX, specialFeatureLocationZ = rotateCoordinates(specialFeature[3][1], specialFeature[3][2], (TILE_STANDARD_ROTATION - 1 - tileGrid[xIndex][zIndex].rotation) % 4 + 1)
-                local distance = (xPosition - specialFeatureLocationX) * (xPosition - specialFeatureLocationX) + (zPosition - specialFeatureLocationZ) * (zPosition - specialFeatureLocationZ)
-                if distance < closestDistance then
-                    closestPosition = specialFeatureNum+12
-                    closestDistance = distance
-                end
-            end
-        end
-    end
-    return closestPosition
-end
-
---findClosestPosition
--- params:
---  int: xIndex
---  int: zIndex
---  float: xPosition - scaler value of a tile width (-0.5 to 0.5))
---  float: zPosition - scaler value of a tile height (-0.5 to 0.5))
--- returns:
---  int: 1-4 for quadrants, 5-12 for octants, 13.. for additional features
-function findClosestPosition(xIndex, zIndex, xPosition, zPosition)
-    --debugMessage(3, "finding closest feature for object at x:" .. xPosition .. " z:" .. zPosition .. " for rotation:" .. rotation)
-
-    --a follower standing on a bridge is on the bridge's road, not on the feature under it (Bridges, Castles & Bazaars)
-    local bridgePosition = BCnBBridgeFeatureMapPositionAt(xIndex, zIndex, xPosition, zPosition)
-    if bridgePosition ~= nil then return bridgePosition end
-
-    local position = 1
-    local closestPosition = 1
-    local closestDistance = 999 --presumably every position should be closer than this
-
-    local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
-    for a = 0, 1 do -- a==0 is for quadrants, a==1 is for octants
-        for side = 1, 4 do
-            for j = 0, a do -- should do 1 loop for quadrants, 2 loops for octants
-                if tileData.ignoredFeatures == nil or not table.contains(tileData.ignoredFeatures, position) then
-                    local x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, 5 - side)
-                    local distance = (xPosition - x) * (xPosition - x) + (zPosition - z) * (zPosition - z)
-                    --debugMessage(3, "compare to position " .. position .. ": x: " .. x .. " z: " .. z .. " distance: " .. distance)
-                    if distance < closestDistance then
-                        closestPosition = position
-                        closestDistance = distance
-                    end
-                end
-                position = position + 1
-            end
-        end
-    end
-    local specialFeatures = tileData.specialFeatures
-    if specialFeatures ~= nil then
-        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
-            if specialFeature[3] ~= nil then
-                local specialFeatureLocationX, specialFeatureLocationZ = rotateCoordinates(specialFeature[3][1], specialFeature[3][2], (TILE_STANDARD_ROTATION - 1 - tileGrid[xIndex][zIndex].rotation) % 4 + 1)
-                local distance = (xPosition - specialFeatureLocationX) * (xPosition - specialFeatureLocationX) + (zPosition - specialFeatureLocationZ) * (zPosition - specialFeatureLocationZ)
-                if distance < closestDistance then
-                    closestPosition = specialFeatureNum+12
-                    closestDistance = distance
-                end
-            end
-        end
-    end
-    return closestPosition
-end
-
-function getTileFeatureLocation(feature, tile, rotation)
-    local x, z
-    if feature < 13 then
-        local a, side, j
-        if feature < 5 then
-            side = feature
-            a = 0
-            j = 0
-        else
-            side = math.floor((feature - 3) / 2)
-            a = 1
-            j = (feature - 3) % 2
-        end
-        x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, ((8 + TILE_STANDARD_ROTATION - side - rotation) % 4) + 1)
-    else
-        local tileData = getTileDataForTile(tile)
-        local specialFeatures = tileData.specialFeatures
-        x, z = rotateCoordinates(specialFeatures[feature - 12][3][1], specialFeatures[feature - 12][3][2], (TILE_STANDARD_ROTATION - 1 - rotation) % 4 + 1)
-    end
-    return x, z
-end
-
-function getFeatureLocation(xIndex, zIndex, feature)
-    local x, z
-    if feature < 13 then
-        local a, side, j
-        if feature < 5 then
-            side = feature
-            a = 0
-            j = 0
-        else
-            side = math.floor((feature - 3) / 2)
-            a = 1
-            j = (feature - 3) % 2
-        end
-        x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, ((8 - side) % 4) + 1)
-    else
-        local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
-        local specialFeatures = tileData.specialFeatures
-        if specialFeatures ~= nil and specialFeatures[feature - 12][3] ~= nil then
-            specialFeature = specialFeatures[feature - 12]
-            x, z = rotateCoordinates(specialFeature[3][1], specialFeature[3][2], (TILE_STANDARD_ROTATION - 1 - tileGrid[xIndex][zIndex].rotation) % 4 + 1)
-        end
-    end
-    return x, z
-end
-
---getTileFeatureName
---
--- Gets the name of the feature on the tile at the specified position
---
--- params:
---  obj: tile
---  position: 1-12, 13-...
--- returns:
---  string: name
-function getTileFeatureName(tile, position)
-    local tileData = getTileDataForTile(tile)
-    local nameOfFeature
-    if position < 5 then
-        nameOfFeature = tileData.sides[position]
-    elseif position < 13 then
-        local splitSides = string.split(tileData.sides[math.floor((position - 3) / 2)], "/")
-        if #splitSides == 1 then
-            nameOfFeature = splitSides[1]
-            if nameOfFeature == 'Road' or nameOfFeature == 'River' then nameOfFeature = 'Field' end
-        else
-            if position % 2 == 1 then
-                nameOfFeature = splitSides[1]
-            else
-                nameOfFeature = splitSides[2]
-            end
-        end
-    else
-        local specialFeatures = tileData.specialFeatures
-        if specialFeatures[position - 12] ~= nil then
-            nameOfFeature = specialFeatures[position - 12][1]
-        else
-            nameOfFeature = "ERROR: Feature at position " .. position .. " doesn't exist"
-        end
-    end
-    return nameOfFeature
 end

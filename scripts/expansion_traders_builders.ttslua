@@ -1,5 +1,8 @@
 --Encapsulate the behavior of the Traders and Builders expansion (TnB)
 
+-- private functions
+local TnBBuilderCheckAddedTileFeature, TnBCheckBuilderAwaitingAction, TnBCheckFeatureMap, TnBInitializeAdditionalPlayerStats, TnBInitializeScoreSummary, TnBIsDependentFigure, TnBIsFigureReturned, TnBReturnFigure, TnBScoreFeatures
+
 local hasBuilderAwaitingAction = false
 local hasAlreadyTakenBuilderTile = false
 
@@ -133,7 +136,7 @@ function TnBScoreFeatures(tokenType)
             end
         end
 
-        traversedFeaturePositions = {}
+        clearScoringMarkers()
         if showMarkers == 'Both' or showMarkers == 'Scoring' then
             praiseFiguresCameraFocus(true)
             Timer.create({identifier=os.clock(), function_name='praiseFigures', function_owner=nil, parameters=nil, delay=0.9})
@@ -151,21 +154,13 @@ function TnBBuilderCheckAddedTileFeature(figure, nameOfFeature)
     end
 end
 
-function TnBBuilderClearAddedTileFeature()
-    hasBuilderAwaitingAction = false
-
-end
-function TnBBuilderClearTakenBuilderTile()
-    hasAlreadyTakenBuilderTile = false
-end
-
 function TnBCheckBuilderAwaitingAction(player)
     if hasBuilderAwaitingAction then
         hasAlreadyTakenBuilderTile = true
         allGameMessage({"MESSAGE_BUILDER_PROMPT", {'{p1}', getPlayerOwnerName(player)}}, player_color_tints[player], player)
 
         --Keep stats on the number of builder turns
-        additionalPlayerStats[player]['Extra Builder Tiles'] = additionalPlayerStats[player]['Extra Builder Tiles'] + 1
+        statsCount(player, 'Extra Builder Tiles')
         return true
     end
     return false
@@ -208,14 +203,42 @@ function TnBIsDependentFigure(figure)
     return isDependent
 end
 
---Restore any saved data from TnB expansion
-function TnBLoadData(saved_data)
+addHook('loadData', function(saved_data)
     hasBuilderAwaitingAction = saved_data.hasBuilderAwaitingAction
     hasAlreadyTakenBuilderTile = saved_data.hasAlreadyTakenBuilderTile
-end
-
---Restore any saved data from TnB expansion
-function TnBSaveData(saved_data)
+end)
+addHook('saveData', function(saved_data)
     saved_data.hasAlreadyTakenBuilderTile = hasAlreadyTakenBuilderTile
     saved_data.hasBuilderAwaitingAction = hasBuilderAwaitingAction
-end
+end)
+addHook('initializeScoreSummary', TnBInitializeScoreSummary)
+addHook('initializeAdditionalPlayerStats', TnBInitializeAdditionalPlayerStats)
+addHook('featureCompleted', TnBCheckFeatureMap)
+addHook('specialFigureExtended', TnBBuilderCheckAddedTileFeature)
+addHook('isDependentFigure', TnBIsDependentFigure)
+addHook('returnFigure', function(figure_obj)
+    if TnBIsFigureReturned(figure_obj) then
+        TnBReturnFigure(figure_obj)
+        return true
+    end
+end)
+--at the end of the game, the majority of each kind of trade good scores; one kind at a time, since the tokens are praised and returned
+addHook('scoreGameEndPossessions', function()
+    return TnBScoreFeatures('Wine Token') or TnBScoreFeatures('Wheat Token') or TnBScoreFeatures('Cloth Token')
+end)
+addHook('beginTurn', function()
+    hasAlreadyTakenBuilderTile = false
+end)
+addHook('tilePlaced', function()
+    hasBuilderAwaitingAction = false
+end)
+addHook('extraTile', TnBCheckBuilderAwaitingAction)
+--other players play tiles inside this turn (a bazaar round); the builder's extra tile waits for the current player
+addHook('suspendTurn', function(saved)
+    saved.builderAwaiting = hasBuilderAwaitingAction
+    saved.builderTaken = hasAlreadyTakenBuilderTile
+end)
+addHook('resumeTurn', function(saved)
+    hasBuilderAwaitingAction = saved.builderAwaiting
+    hasAlreadyTakenBuilderTile = saved.builderTaken
+end)

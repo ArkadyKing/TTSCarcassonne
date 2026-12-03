@@ -1,0 +1,173 @@
+#include !\TTSCarcassonne\scripts\control_panel_common
+
+local ROW_1 = 5.0
+local ROW_SPACING = 3.8
+local COLUMN_1 = 7.15
+local COLUMN_SPACING = 2.93
+--the "Other" row has a wider first cell (368 px instead of 296) for the tower label
+local OTHER_COLUMNS = {6.79, 3.51, 0.58, -2.34}
+
+--the ways to lay the river exclude each other
+local RIVER_LAYOUT_RULES = {'RiverMixAll', 'RiverMixFork', 'RiverForkFirst'}
+
+--item labels (smaller in some languages)
+local ITEM_LABELS = {'BaseDisableRoadsLabel', 'BaseDisableCitiesLabel', 'BaseDisableCloistersLabel', 'BaseDisableFarmsLabel', 'BaseNerfSmallCityLabel',
+                     'RiverMixAllLabel', 'RiverMixForkLabel', 'RiverForkFirstLabel', 'RiverAllowUTurnsLabel', 'RiverNoMeeplesLabel', 'RIIDisablePigherdLabel',
+                     'TowerNerfTowersLabel', 'CoCNoCountLabel', 'MonasteryMixTypesLabel', 'AnMWagonCrossesFieldsLabel'}
+
+function onLoad()
+    initializeWhenUILoaded()
+end
+
+local function column(i)
+    return COLUMN_1 - COLUMN_SPACING * (i - 1)
+end
+
+function initializeControlPanelPage()
+    localizeUI(Global.call('getControlPanelState', {key = 'currentLanguage'}))
+    self.UI.setAttribute("HouseRulesLabel", "text", translate("LABEL_HOUSE_RULES"))
+
+    self.UI.setAttribute("BaseGameHouseRulesLabel", "text", translate("LABEL_BASE_GAME"))
+    self.UI.setAttribute("BaseDisableRoadsLabel", "text", translate({"LABEL_DISABLE_FEATURE", {'{s1}', translate('Roads')}}))
+    self.UI.setAttribute("BaseDisableCitiesLabel", "text", translate({"LABEL_DISABLE_FEATURE", {'{s1}', translate('Cities')}}))
+    self.UI.setAttribute("BaseDisableCloistersLabel", "text", translate({"LABEL_DISABLE_FEATURE", {'{s1}', translate('Cloisters')}}))
+    self.UI.setAttribute("BaseDisableFarmsLabel", "text", translate({"LABEL_DISABLE_FEATURE", {'{s1}', translate('Farms')}}))
+    self.UI.setAttribute("BaseNerfSmallCityLabel", "text", translate("LABEL_NERF_SMALL_CITIES"))
+
+    self.UI.setAttribute("RiverHouseRulesLabel", "text", translate("LABEL_THE_RIVER"))
+    self.UI.setAttribute("RiverMixAllLabel", "text", translate("LABEL_RIVER_MIX_TILES"))
+    self.UI.setAttribute("RiverMixForkLabel", "text", translate("LABEL_RIVER_MIX_FORK"))
+    self.UI.setAttribute("RiverForkFirstLabel", "text", translate("LABEL_RIVER_FORK_FIRST"))
+    self.UI.setAttribute("RiverAllowUTurnsLabel", "text", translate("LABEL_RIVER_ALLOW_U_TURNS"))
+    self.UI.setAttribute("RiverNoMeeplesLabel", "text", translate("LABEL_RIVER_NO_MEEPLES"))
+    self.UI.setAttribute("RIIDisablePigherdLabel", "text", translate("LABEL_DISABLE_PIG_HERD"))
+
+    self.UI.setAttribute("OtherHouseRulesLabel", "text", translate("LABEL_OTHER"))
+    self.UI.setAttribute("TowerNerfTowersLabel", "text", translate("LABEL_REDUCE_TOWER_RANGE"))
+    self.UI.setAttribute("CoCNoCountLabel", "text", translate("LABEL_DISABLE_COUNT"))
+    self.UI.setAttribute("MonasteryMixTypesLabel", "text", translate("LABEL_MONASTERY_MIX"))
+    self.UI.setAttribute("AnMWagonCrossesFieldsLabel", "text", translate("LABEL_WAGON_CROSSES_FIELDS"))
+
+    self.UI.setAttribute("PreviousPageLabel", "text", translate("LABEL_PREVIOUS_PAGE"))
+
+--Base game
+    initializeCheckbox(column(1), ROW_1, 'BaseDisableRoads', translate({"TOOLTIP_DISABLE_FEATURE", {'{s1}', translate("Road")}}))
+    initializeCheckbox(column(2), ROW_1, 'BaseDisableCities', translate({"TOOLTIP_DISABLE_FEATURE", {'{s1}', translate("City")}}))
+    initializeCheckbox(column(3), ROW_1, 'BaseDisableCloisters', translate({"TOOLTIP_DISABLE_FEATURE", {'{s1}', translate("Cloister")}}))
+    initializeCheckbox(column(4), ROW_1, 'BaseDisableFarms', translate({"TOOLTIP_DISABLE_FEATURE", {'{s1}', translate("Field")}}))
+    initializeCheckbox(column(5), ROW_1, 'BaseNerfSmallCity', translate("TOOLTIP_NERF_SMALL_CITIES"))
+
+--Rivers/River II
+    initializeCheckbox(column(1), ROW_1 - ROW_SPACING, 'RiverMixAll', translate("TOOLTIP_RIVER_MIX_TILES"))
+    initializeCheckbox(column(2), ROW_1 - ROW_SPACING, 'RiverMixFork', translate("TOOLTIP_RIVER_MIX_FORK"))
+    initializeCheckbox(column(3), ROW_1 - ROW_SPACING, 'RiverForkFirst', translate("TOOLTIP_RIVER_FORK_FIRST"))
+    initializeCheckbox(column(4), ROW_1 - ROW_SPACING, 'RiverAllowUTurns', translate("TOOLTIP_RIVER_ALLOW_U_TURNS"))
+    initializeCheckbox(column(5), ROW_1 - ROW_SPACING, 'RiverNoMeeples', translate("TOOLTIP_RIVER_NO_MEEPLES"))
+    initializeCheckbox(column(6), ROW_1 - ROW_SPACING, 'RIIDisablePigherd', translate("TOOLTIP_DISABLE_PIG_HERD"))
+
+--Other
+    initializeCheckbox(OTHER_COLUMNS[1], ROW_1 - ROW_SPACING * 2, 'TowerNerfTowers', translate("TOOLTIP_REDUCE_TOWER_RANGE"))
+    initializeCheckbox(OTHER_COLUMNS[2], ROW_1 - ROW_SPACING * 2, 'CoCNoCount', translate("TOOLTIP_DISABLE_COUNT"))
+    initializeCheckbox(OTHER_COLUMNS[3], ROW_1 - ROW_SPACING * 2, 'MonasteryMixTypes', translate("TOOLTIP_MONASTERY_MIX"))
+    initializeCheckbox(OTHER_COLUMNS[4], ROW_1 - ROW_SPACING * 2, 'AnMWagonCrossesFields', translate("TOOLTIP_WAGON_CROSSES_FIELDS"))
+end
+
+function localizeUI(language)
+    if language == 'nl-NL' then
+        --ControlPanelExpansionLabel
+        self.UI.setAttribute("BaseGameHouseRulesLabel", "fontSize", 56)
+        self.UI.setAttribute("RiverHouseRulesLabel", "fontSize", 56)
+        self.UI.setAttribute("OtherHouseRulesLabel", "fontSize", 56)
+        --ControlPanelItemLabel
+        for _, label in ipairs(ITEM_LABELS) do
+            self.UI.setAttribute(label, "fontSize", 38)
+        end
+    end
+    if language == 'ru-RU' then
+        for _, label in ipairs(ITEM_LABELS) do
+            self.UI.setAttribute(label, "fontSize", 40)
+        end
+    end
+end
+
+function onBaseDisableRoadsToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'BaseDisableRoads')
+end
+
+function onBaseDisableCitiesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'BaseDisableCities')
+end
+
+function onBaseDisableCloistersToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'BaseDisableCloisters')
+end
+
+function onBaseDisableFarmsToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'BaseDisableFarms')
+end
+
+function onBaseNerfSmallCityToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'BaseNerfSmallCity')
+end
+
+function onTowerNerfTowersToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'TowerNerfTowers')
+end
+
+--Mix all river tiles, Mix fork and Fork first exclude each other: turning one on turns the others off
+local function onRiverLayoutToggle(sPlayer, key)
+    if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
+    local value = not Global.call('getControlPanelState', {key = key})
+    for _, other in ipairs(RIVER_LAYOUT_RULES) do
+        if other == key or value then
+            local otherValue = (other == key) and value
+            Global.call('setControlPanelState', {key = other, value = otherValue})
+            self.editButton({index = btnIDs[getCheckboxButtonKey(other)], label = otherValue and 'X' or ''})
+        end
+    end
+end
+
+function onRiverMixAllToggle(Object, sPlayer)
+    onRiverLayoutToggle(sPlayer, 'RiverMixAll')
+end
+
+function onRiverMixForkToggle(Object, sPlayer)
+    onRiverLayoutToggle(sPlayer, 'RiverMixFork')
+end
+
+function onRiverForkFirstToggle(Object, sPlayer)
+    onRiverLayoutToggle(sPlayer, 'RiverForkFirst')
+end
+
+function onRiverAllowUTurnsToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'RiverAllowUTurns')
+end
+
+function onRiverNoMeeplesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'RiverNoMeeples')
+end
+
+function onRIIDisablePigherdToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'RIIDisablePigherd')
+end
+
+function onCoCNoCountToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'CoCNoCount')
+end
+
+function onAnMWagonCrossesFieldsToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'AnMWagonCrossesFields')
+end
+
+--several monastery replacements can be selected on page 6; when the rule is turned off, only the first selected one stays
+function onMonasteryMixTypesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'MonasteryMixTypes')
+    if Global.call('getControlPanelState', {key = 'MonasteryMixTypes'}) then return end
+    local keep = true
+    for _, key in ipairs({'MiGTiles', 'MiNBTiles', 'JBTiles', 'RFCTiles'}) do
+        if Global.call('getControlPanelState', {key = key}) then
+            if not keep then Global.call('setControlPanelState', {key = key, value = false}) end
+            keep = false
+        end
+    end
+end

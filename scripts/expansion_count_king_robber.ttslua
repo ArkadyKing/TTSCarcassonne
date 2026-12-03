@@ -1,6 +1,9 @@
 --Encapsulate the behavior of the Count, King & Robber expansion (KnRB)
 --This includes behavior for the City of Carcassonne
 
+-- private functions
+local CoCCheckTileForDragon, CoCLockCount, CoCPromptMovingFromCarcassonne, CoCPromptMovingToCarcassonne, KnRBCheckFeature, KnRBCheckFeatureInitialize, KnRBCheckFeatureMap, KnRBInitializeScoreSummary, KnRBIsFigureReturned, KnRBPromptMovingCount, KnRBReturnFigure, KnRBScoreFeature
+
 local KnRBRobber_GUID
 local KnRBKing_GUID
 local CoCCount_GUID
@@ -9,6 +12,11 @@ local CoCCount_GUID
 --their role requires it, it's being tracked here
 local longestNewRoad
 local largestNewCity
+
+--followers in the quarters of the City of Carcassonne that may move out: [owner][follower guid] = quarter
+local carcassonneFigures = nil
+--fields with a barn (followers may move from the market to them)
+local barnFeatureNumbers = nil
 
 --Scoring data specific to expansion
 function KnRBInitializeScoreSummary(player)
@@ -40,11 +48,8 @@ end
 function KnRBCheckFeature()
     local player = activePlayers[currentPlayer]
 
-    if longestNewRoad > globalStats["LongestRoad"].numTiles then
-        --Keep track of which player had the longest road
-        globalStats["LongestRoad"].numTiles = longestNewRoad
-        globalStats["LongestRoad"].player = player
-
+    --Keep track of which player had the longest road
+    if statsBeatRecord("LongestRoad", player, longestNewRoad) then
         --Let everyone know the longest road if playing with the robber
         if controlPanelSettings['KnRBRobber'] then
             local awardToken = getObjectFromGUID(KnRBRobber_GUID)
@@ -60,11 +65,8 @@ function KnRBCheckFeature()
         end
     end
 
-    if largestNewCity > globalStats["LargestCity"].numTiles then
-        --Keep track of which player had the largest city
-        globalStats["LargestCity"].numTiles = largestNewCity
-        globalStats["LargestCity"].player = player
-
+    --Keep track of which player had the largest city
+    if statsBeatRecord("LargestCity", player, largestNewCity) then
         --Let everyone know the largest city if playing with the king
         if controlPanelSettings['KnRBKing'] then
             local awardToken = getObjectFromGUID(KnRBKing_GUID)
@@ -145,7 +147,7 @@ function KnRBScoreFeature()
                     obj.interactable = false
                     --raise the token in the air
                     obj.setPositionSmooth({obj.getPosition().x, obj.getPosition().y + 2.5, obj.getPosition().z}, false, false)
-                    traversedFeaturePositions = {}
+                    clearScoringMarkers()
 
                     if showMarkers == 'Both' or showMarkers == 'Scoring' then
                         praiseFiguresCameraFocus(false)
@@ -205,6 +207,7 @@ function CoCPrepareStartingTiles()
     end
 end
 
+--the dragon may not enter the City of Carcassonne
 function CoCCheckTileForDragon(forbiddenZones)
     if controlPanelSettings['StartingTileCoC'] then
         table.insert(forbiddenZones, EXPANSION_BAGS['CoC'].contents['CoCStartingTiles'].contents[6].guid)
@@ -253,11 +256,11 @@ end
 
 --TODO: Refactor this
 function CoCPromptMovingFromCarcassonne()
-    if currentMiniTurn == nil then
+    if not isMiniTurn() then
         if gameIsActive() then
-            currentMiniTurn = currentPlayer + 1
+            miniTurnBegin(currentPlayer % #activePlayers + 1)
         else --this assumes that the script had moved to the next player, even though there were no tiles left. Should be the player after the one that placed the last tile
-            currentMiniTurn = currentPlayer
+            miniTurnBegin(currentPlayer)
         end
     end
     if controlPanelSettings['StartingTileCoC'] then
@@ -325,7 +328,6 @@ function CoCPromptMovingFromCarcassonne()
             end
         end
         while true do
-            if currentMiniTurn > #activePlayers then currentMiniTurn = 1 end
             --https://stackoverflow.com/a/1252776
             local next = next
             if next(carcassonneFigures) == nil then break end
@@ -407,9 +409,9 @@ function CoCPromptMovingFromCarcassonne()
 
             local gameover = not gameIsActive()
             local hasAnything = false
-            if (hasRoad or gameover) and carcassonneFigures[activePlayers[currentMiniTurn]] ~= nil then
-                --allGameMessage({"{c1} has followers at the Blacksmith that can be moved to the completed road.", {'{c1}', activePlayers[currentMiniTurn]}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
-                for follower_guid, quarter in pairs(carcassonneFigures[activePlayers[currentMiniTurn]]) do
+            if (hasRoad or gameover) and carcassonneFigures[actingPlayer()] ~= nil then
+                --allGameMessage({"{c1} has followers at the Blacksmith that can be moved to the completed road.", {'{c1}', actingPlayer()}}, player_color_tints[actingPlayer()], actingPlayer())
+                for follower_guid, quarter in pairs(carcassonneFigures[actingPlayer()]) do
                     if quarter == 'Blacksmith' then
                         hasAnything = true
                         getObjectFromGUID(follower_guid).highlightOn({1,1,1})
@@ -417,9 +419,9 @@ function CoCPromptMovingFromCarcassonne()
                     end
                 end
             end
-            if (hasCity or gameover) and carcassonneFigures[activePlayers[currentMiniTurn]] ~= nil then
-                --allGameMessage({"{c1} has followers at the Blacksmith that can be moved to the completed road.", {'{c1}', activePlayers[currentMiniTurn]}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
-                for follower_guid, quarter in pairs(carcassonneFigures[activePlayers[currentMiniTurn]]) do
+            if (hasCity or gameover) and carcassonneFigures[actingPlayer()] ~= nil then
+                --allGameMessage({"{c1} has followers at the Blacksmith that can be moved to the completed road.", {'{c1}', actingPlayer()}}, player_color_tints[actingPlayer()], actingPlayer())
+                for follower_guid, quarter in pairs(carcassonneFigures[actingPlayer()]) do
                     if quarter == 'Castle' then
                         hasAnything = true
                         getObjectFromGUID(follower_guid).highlightOn({1,1,1})
@@ -427,9 +429,9 @@ function CoCPromptMovingFromCarcassonne()
                     end
                 end
             end
-            if (hasCloister or gameover) and carcassonneFigures[activePlayers[currentMiniTurn]] ~= nil then
-                --allGameMessage({"{c1} has followers at the Blacksmith that can be moved to the completed road.", {'{c1}', activePlayers[currentMiniTurn]}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
-                for follower_guid, quarter in pairs(carcassonneFigures[activePlayers[currentMiniTurn]]) do
+            if (hasCloister or gameover) and carcassonneFigures[actingPlayer()] ~= nil then
+                --allGameMessage({"{c1} has followers at the Blacksmith that can be moved to the completed road.", {'{c1}', actingPlayer()}}, player_color_tints[actingPlayer()], actingPlayer())
+                for follower_guid, quarter in pairs(carcassonneFigures[actingPlayer()]) do
                     if quarter == 'Cathedral' then
                         hasAnything = true
                         getObjectFromGUID(follower_guid).highlightOn({1,1,1})
@@ -437,9 +439,9 @@ function CoCPromptMovingFromCarcassonne()
                     end
                 end
             end
-            if (hasField or gameover) and carcassonneFigures[activePlayers[currentMiniTurn]] ~= nil then
-                --allGameMessage({"{c1} has followers at the Blacksmith that can be moved to the completed road.", {'{c1}', activePlayers[currentMiniTurn]}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
-                for follower_guid, quarter in pairs(carcassonneFigures[activePlayers[currentMiniTurn]]) do
+            if (hasField or gameover) and carcassonneFigures[actingPlayer()] ~= nil then
+                --allGameMessage({"{c1} has followers at the Blacksmith that can be moved to the completed road.", {'{c1}', actingPlayer()}}, player_color_tints[actingPlayer()], actingPlayer())
+                for follower_guid, quarter in pairs(carcassonneFigures[actingPlayer()]) do
                     if quarter == 'Market' then
                         hasAnything = true
                         getObjectFromGUID(follower_guid).highlightOn({1,1,1})
@@ -449,9 +451,9 @@ function CoCPromptMovingFromCarcassonne()
             end
             if hasAnything then
                 if gameover then
-                    allGameMessage({"MESSAGE_COC_FROM_CITY_GAMEOVER_PROMPT", {'{p1}', getPlayerOwnerName(activePlayers[currentMiniTurn])}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
+                    allGameMessage({"MESSAGE_COC_FROM_CITY_GAMEOVER_PROMPT", {'{p1}', getPlayerOwnerName(actingPlayer())}}, player_color_tints[actingPlayer()], actingPlayer())
                 else
-                    allGameMessage({"MESSAGE_COC_FROM_CITY_PROMPT", {'{p1}', getPlayerOwnerName(activePlayers[currentMiniTurn])}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
+                    allGameMessage({"MESSAGE_COC_FROM_CITY_PROMPT", {'{p1}', getPlayerOwnerName(actingPlayer())}}, player_color_tints[actingPlayer()], actingPlayer())
                 end
                 local labelButtonParam = {
                    index = 1, label = translate("BUTTON_LABEL_PROMPT_PLACE_FIGURE"), click_function = 'doNothing',
@@ -467,11 +469,11 @@ function CoCPromptMovingFromCarcassonne()
                 createNormalizedArbitraryButton({x=-CoCMiddlePosition.x, y=CoCMiddlePosition.y, z=-CoCMiddlePosition.z}, skipFigureButtonParam, true)
                 return
             else
-                carcassonneFigures[activePlayers[currentMiniTurn]] = nil
-                currentMiniTurn = currentMiniTurn + 1
+                carcassonneFigures[actingPlayer()] = nil
+                miniTurnAdvance()
             end
         end
-        currentMiniTurn = nil
+        miniTurnEnd()
         carcassonneFigures = nil
         barnFeatureNumbers = nil
     end
@@ -480,27 +482,228 @@ end
 function CoCSkipPlacingFigure(object, sPlayer)
     if checkGameButtonPrivileges(sPlayer) then
         clearArbitraryButtons()
-        for follower_guid, quarter in pairs(carcassonneFigures[activePlayers[currentMiniTurn]]) do
+        for follower_guid, quarter in pairs(carcassonneFigures[actingPlayer()]) do
             getObjectFromGUID(follower_guid).highlightOff()
             getObjectFromGUID(follower_guid).setLock(true)
         end
-        carcassonneFigures[activePlayers[currentMiniTurn]] = nil
-        currentMiniTurn = currentMiniTurn + 1
+        carcassonneFigures[actingPlayer()] = nil
+        miniTurnAdvance()
         CoCPromptMovingFromCarcassonne()
         return nextState('next')
     end
 end
 
---Restore any saved data from KnRB expansion
-function KnRBLoadData(saved_data)
+--can newFigure move into the quarter featureNum of the City of Carcassonne?
+function CoCIsValidMoveToCity(newFigure, featureNum, verbose)
+    local nameOfFeature = featureList[featureNum].nameOfFeature
+
+    if not (table.contains(FOLLOWER_TYPES, newFigure.getVar('figureName')) or newFigure.getVar('figureName') == 'Count') then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_ILLEGAL_FIGURE"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if nameOfFeature == 'Carcassonne' then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_NOT_A_QUARTER"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if string.sub(nameOfFeature,1,8) ~= 'Quarter-' then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if newFigure.getVar('figureName') == 'Abbot' and nameOfFeature ~= 'Quarter-Cathedral' then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_ABBOT"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if newFigure.getVar('figureName') == 'Mayor' and nameOfFeature ~= 'Quarter-Castle' then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_MAYOR"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if newFigure.getVar('figureName') == 'Wagon' and nameOfFeature == 'Quarter-Market' then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_WAGON"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if nameOfFeature == 'Quarter-Blacksmith' and controlPanelSettings['BaseDisableRoads'] then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_ROADS_DISABLED"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if nameOfFeature == 'Quarter-Castle' and controlPanelSettings['BaseDisableCities'] then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_CITIES_DISABLED"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if nameOfFeature == 'Quarter-Market' and controlPanelSettings['BaseDisableFields'] then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_FIELDS_DISABLED"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if nameOfFeature == 'Quarter-Cathedral' and controlPanelSettings['BaseDisableCloisters'] then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_CLOISTERS_DISABLED"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    return true
+end
+
+--can newFigure, which is in the City of Carcassonne, move out to featureNum?
+function CoCIsValidMoveFromCity(newFigure, featureNum, verbose)
+    local nameOfFeature = featureList[featureNum].nameOfFeature
+    local numOpenings = featureList[featureNum].numOpenings
+    if carcassonneFigures[newFigure.getVar('owner')] == nil or carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == nil then
+        if verbose then allErrorMessage({"MESSAGE_COC_FROM_CITY_ILLEGAL_FIGURE"}, actingPlayer()) end
+        return false
+    end
+
+    local validFeature
+    if carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == 'Blacksmith' then
+        validFeature = 'Road'
+    elseif carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == 'Castle' then
+        validFeature = 'City'
+    elseif carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == 'Cathedral' then
+        validFeature = 'Cloister'
+    elseif carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == 'Market' then
+        validFeature = 'Field'
+    else
+        if verbose then allErrorMessage("Error: Unrecognized feature: " .. carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] .. " Please tell the dev.", actingPlayer()) end
+        return false
+    end
+
+    if nameOfFeature == 'Abbey' or nameOfFeature == 'Shrine' then
+        nameOfFeature = 'Cloister'
+    end
+
+    if nameOfFeature ~= validFeature then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_FROM_WRONG_QUARTER", {'{f1}', carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()]}, {'{s1}', validFeature}}, actingPlayer()) end
+        return false
+    end
+
+    if nameOfFeature == 'Tower Foundation' then
+        --does this need a special error message? I think it's obvious that a tower can't be "completed"
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_COMPLETED_ONLY"}, actingPlayer()) end
+        return false
+    end
+
+    if numOpenings ~= 0 and carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] ~= 'Market' and turnState ~= 'game over - prompt moving from carcassonne' then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_COMPLETED_ONLY"}, actingPlayer()) end
+        return false
+    end
+    if numOpenings == 0 and carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] ~= 'Market' and turnState == 'game over - prompt moving from carcassonne' then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_END_GAME_INCOMPLETE_ONLY"}, actingPlayer()) end
+        return false
+    end
+
+    if not gameIsActive() then return true end
+
+    local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[lastPlacedTileX][lastPlacedTileZ].tile_guid))
+    local specialFeatures = tileData.specialFeatures
+
+    local isAbbey = false
+    if specialFeatures ~= nil then
+        for _, specialFeature in ipairs(specialFeatures) do
+            if specialFeature[1] == 'Abbey' then
+                isAbbey = true
+            end
+        end
+    end
+
+    local positionsToVisit = {}
+    if specialFeatures ~= nil then
+        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+            if specialFeature[3] ~= nil then
+                table.insert(positionsToVisit, specialFeatureNum+12)
+            end
+        end
+    end
+    for featureMapPosition=1, 12 do
+        table.insert(positionsToVisit, featureMapPosition)
+    end
+    for _, featureMapPosition in ipairs(positionsToVisit) do
+        --find if featureNum is one of the features that was added to by the last tile placed
+        local nestedFeatureNum = nil
+        if isAbbey and featureMapPosition < 13 then
+            local connectedFeatureMapPosition, connectedX, connectedZ = getConnectingFeatureMapPosition(lastPlacedTileX, lastPlacedTileZ, featureMapPosition, TILE_STANDARD_ROTATION)
+            nestedFeatureNum = getFeatureNumAt(connectedX, connectedZ, connectedFeatureMapPosition)
+        else --Note that this includes the Abbey itself if isAbbey == true and featureMapPosition == 13. This is intended.
+            nestedFeatureNum = getFeatureNumAt(lastPlacedTileX, lastPlacedTileZ, featureMapPosition)
+        end
+        if nestedFeatureNum ~= nil then
+            if nameOfFeature == 'Field' and table.contains(barnFeatureNumbers, featureNum) then
+                return true
+            elseif nameOfFeature ~= 'Field' and featureNum == nestedFeatureNum then
+                return true
+            end
+        end
+    end
+
+    --find if a proximity feature completed by the last tile placed
+    if nameOfFeature == 'Cloister' then --Note up above Abbeys and Shrines are given the name 'Cloister'. They are included in this logic
+        for _, offset in ipairs(DIAGONAL_DELTA) do
+            local neighborX = lastPlacedTileX + offset.x
+            local neighborZ = lastPlacedTileZ + offset.z
+            if tileGridOccupied(neighborX, neighborZ) then
+                for _, neighborFeatureNum in pairs(tileGrid[neighborX][neighborZ].featureMap) do
+                    if featureNum == neighborFeatureNum then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+
+    if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_LAST_TILE_ONLY"}, actingPlayer()) end
+    return false
+end
+
+--newFigure was moved out of the City of Carcassonne; the other followers of its player stay
+function CoCFigureMovedFromCity(newFigure)
+    carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] = nil
+    newFigure.highlightOff()
+    for follower_guid, quarter in pairs(carcassonneFigures[actingPlayer()]) do
+        getObjectFromGUID(follower_guid).highlightOff()
+        getObjectFromGUID(follower_guid).setLock(true)
+    end
+    if turnState == 'prompt moving from carcassonne' then
+        miniTurnAdvance()
+    end
+end
+
+addHook('loadData', function(saved_data)
     KnRBRobber_GUID = saved_data.robber_GUID
     KnRBKing_GUID = saved_data.king_GUID
     CoCCount_GUID = saved_data.count_GUID
-end
-
---Restore any saved data from KnRB expansion
-function KnRBSaveData(saved_data)
+    carcassonneFigures = saved_data.carcassonneFigures
+end)
+addHook('saveData', function(saved_data)
     saved_data.robber_GUID = KnRBRobber_GUID
     saved_data.king_GUID = KnRBKing_GUID
     saved_data.count_GUID = CoCCount_GUID
-end
+    saved_data.carcassonneFigures = carcassonneFigures
+end)
+addHook('initializeScoreSummary', KnRBInitializeScoreSummary)
+addHook('featureCheckBegin', KnRBCheckFeatureInitialize)
+addHook('featureCompleted', KnRBCheckFeatureMap)
+addHook('featureCheckEnd', KnRBCheckFeature)
+addHook('scoreGameEndBonuses', KnRBScoreFeature)
+addHook('returnFigure', function(figure_obj)
+    if KnRBIsFigureReturned(figure_obj) then
+        KnRBReturnFigure(figure_obj)
+        return true
+    end
+end)
+addHook('collectDragonForbiddenTiles', CoCCheckTileForDragon)
+addHook('turnActionsOver', CoCLockCount)
+addHook('beforeGameOverScoring', CoCPromptMovingFromCarcassonne)
+
+onState('prompt moving from carcassonne', function()
+    CoCPromptMovingFromCarcassonne()
+    return nextState('next')
+end)
+
+onState('prompt moving to carcassonne', function()
+    clearFigureOptions()
+    if not CoCPromptMovingToCarcassonne() then
+        return nextState('not eligible')
+    end
+end)
+
+onState('prompt moving count', function()
+    clearFigureOptions()
+    if not KnRBPromptMovingCount() then
+        return nextState('not eligible')
+    end
+end)

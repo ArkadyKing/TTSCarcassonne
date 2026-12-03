@@ -1,0 +1,6 @@
+['bd2bbd'] = {
+	specialMonastery = true,
+	sides = {'Road', 'Field', 'City', 'Field'},
+	linkedOctants = {{9, 10}, {5, 6, 7, 8, 11, 12}},
+	specialFeatures = {{'Cloister', nil, {0.0,0.0}}, {'City-Field', {9, 10, 5, 6, 7, 8, 11, 12}, nil}, {'Road Intersection', {1, 13}, nil}}
+},

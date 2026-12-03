@@ -21,7 +21,7 @@ NUM_CASTLES_PER_PLAYER = {[0] = 3, [1] = 3, [2] = 3, [3] = 3, [4] = 3, [5] = 2, 
 -- all others are required to be unique
 incompatibleStartingCombinations = {
     ['StartingTileBase'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
-                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileSchool', 'StartingTileWindRoses'},
+                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                             label="LABEL_BASE_STARTING_TILE"},
     ['StartingTileRiver'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                             label="LABEL_THE_RIVER"},
@@ -33,7 +33,8 @@ incompatibleStartingCombinations = {
                             label="LABEL_CITY_OF_CARCASSONNE"},
     ['StartingTileWoF'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                            label="LABEL_WHEEL_OF_FORTUNE"},
-    ['StartingTileSchool'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
+    --the school lies next to the base starting tile
+    ['StartingTileSchool'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
                            'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                            label="LABEL_SCHOOL"},
     ['StartingTileWindRoses'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
@@ -47,6 +48,12 @@ button_parameters.rotation = {0.0, 180.0, 0.0}
 button_parameters.width = 480
 button_parameters.height = 480
 button_parameters.font_size = 300
+
+--Runs initializeControlPanelPage once the page's XML UI has finished loading. When the page is switched, TTS loads
+--the UI asynchronously (longer with custom assets such as flags); attributes set before that are overwritten by the XML.
+function initializeWhenUILoaded()
+    Wait.condition(initializeControlPanelPage, function() return not self.UI.loading end)
+end
 
 function getCheckboxButtonKey(key)
     return 'btn' .. key .. 'Toggle'
@@ -78,8 +85,20 @@ function onStartingTileCheckboxToggle(sPlayer, key, incompatible_message, allChe
     if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
     if not Global.call('getControlPanelState', {key = key}) and not isCompatibleStartingTile(key) then
         printToColor(translate(incompatible_message), sPlayer, ERROR_COLOR)
-    else
-        onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+        removeIncompatibleStartingTiles(key)
+    end
+    onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+end
+
+--turns off the selected starting tiles that cannot be combined with the given one
+--(their checkboxes are on page 1, which reads the settings when it is shown)
+function removeIncompatibleStartingTiles(key)
+    local starting_tile = incompatibleStartingCombinations[key]
+    if starting_tile == nil then return end
+    for _, setting_key in ipairs(starting_tile.incompatibleList) do
+        if Global.call('getControlPanelState', {key = setting_key}) then
+            Global.call('setControlPanelState', {key = setting_key, value = false})
+        end
     end
 end
 
@@ -307,131 +326,178 @@ end
 
 local EXPANSION_LABEL_SEPARATION = LABEL_SEPARATION + 1.3
 local CATEGORY = 8.6
-local ROW_1 = 5.0
-local ROW_SPACING = 3.8
+local ROW_1 = 6.0
+local ROW_SPACING = 2.8
 local COLUMN_1 = 6.75
 local COLUMN_SPACING = 3.4
+--the monasteries row is below the Monasteries category label
+local MONASTERY_ROW = ROW_1 - ROW_SPACING * 4 - 1.64
 
 function onLoad()
-    Timer.create({identifier='' .. os.clock(), function_name='initializeControlPanelPage', function_owner=nil, parameters=nil, delay=0.0001})
+    initializeWhenUILoaded()
 end
 
 function initializeControlPanelPage()
     localizeUI(Global.call('getControlPanelState', {key = 'currentLanguage'}))
-    self.UI.setAttribute("HouseRulesLabel", "text", translate("LABEL_HOUSE_RULES"))
+    self.UI.setAttribute("MicroExpansionsLabel", "text", translate("LABEL_MICRO_EXPANSIONS"))
 
-    self.UI.setAttribute("BaseGameHouseRulesLabel", "text", translate("LABEL_BASE_GAME"))
-    self.UI.setAttribute("BaseDisableRoadsLabel", "text", translate({"LABEL_DISABLE_FEATURE", {'{s1}', translate('Roads')}}))
-    self.UI.setAttribute("BaseDisableCitiesLabel", "text", translate({"LABEL_DISABLE_FEATURE", {'{s1}', translate('Cities')}}))
-    self.UI.setAttribute("BaseDisableCloistersLabel", "text", translate({"LABEL_DISABLE_FEATURE", {'{s1}', translate('Cloisters')}}))
-    self.UI.setAttribute("BaseDisableFarmsLabel", "text", translate({"LABEL_DISABLE_FEATURE", {'{s1}', translate('Farms')}}))
-    self.UI.setAttribute("BaseNerfSmallCityLabel", "text", translate("LABEL_NERF_SMALL_CITIES"))
+    self.UI.setAttribute("BesiegersLabel", "text", translate("Besiegers"))
+    self.UI.setAttribute("CastlesInGermanyLabel", "text", translate("Castles\nIn Germany"))
+    self.UI.setAttribute("CatharsLabel", "text", translate("Cathars"))
 
-    self.UI.setAttribute("TowerExpansionLabel", "text", translate("The Tower"))
-    self.UI.setAttribute("TowerNerfTowersLabel", "text", translate("LABEL_REDUCE_TOWER_RANGE"))
+    self.UI.setAttribute("DarmstadtLabel", "text", translate("Darmstadt"))
+    self.UI.setAttribute("FestivalLabel", "text", translate("Festival"))
+    self.UI.setAttribute("GamesQuarterlyLabel", "text", translate("Games\nQuarterly"))
+    self.UI.setAttribute("HalflingsILabel", "text", translate("Halflings I"))
+    self.UI.setAttribute("HalflingsIILabel", "text", translate("Halflings II"))
 
-    self.UI.setAttribute("RiverHouseRulesLabel", "text", translate("LABEL_THE_RIVER"))
-    self.UI.setAttribute("RiverMixAllLabel", "text", translate("LABEL_RIVER_MIX_TILES"))
-    self.UI.setAttribute("RiverAllowUTurnsLabel", "text", translate("LABEL_RIVER_ALLOW_U_TURNS"))
-    self.UI.setAttribute("RiverAllowUnconnectedLabel", "text", translate("LABEL_RIVER_ALLOW_UNCONNECTED"))
-    self.UI.setAttribute("RIIDisablePigherdLabel", "text", translate("LABEL_DISABLE_PIG_HERD"))
+    self.UI.setAttribute("LaPorxadaLabel", "text", translate("La Porxada"))
+    self.UI.setAttribute("LabyrinthLabel", "text", translate("Labyrinth"))
+    self.UI.setAttribute("LittleBuildingsLabel", "text", translate("Little Buildings"))
+    self.UI.setAttribute("MonasteriesLabel", "text", translate("LABEL_MONASTERIES"))
+    self.UI.setAttribute("MiGLabel", "text", translate("Monasteries\nin Germany"))
+    self.UI.setAttribute("MiNBLabel", "text", translate("Monasteries\nin Netherlands\n& Belgium"))
+    self.UI.setAttribute("JBLabel", "text", translate("Japanese\nBuildings"))
+    self.UI.setAttribute("RFCLabel", "text", translate("Romanian\nFortified Churches"))
+    self.UI.setAttribute("PhantomsLabel", "text", translate("Phantoms"))
 
-    self.UI.setAttribute("CoCHouseRulesLabel", "text", translate("LABEL_CITY_OF_CARCASSONNE"))
-    self.UI.setAttribute("CoCNoCountLabel", "text", translate("LABEL_DISABLE_COUNT"))
+    self.UI.setAttribute("PlagueLabel", "text", translate("Plague"))
+    self.UI.setAttribute("SiegeLabel", "text", translate("Siege"))
+    self.UI.setAttribute("SpielPromoLabel", "text", translate("Spiel Promo"))
+    self.UI.setAttribute("TunnelLabel", "text", translate("Tunnel"))
+    self.UI.setAttribute("RussianPromoLabel", "text", translate("We go to\nCarcassonne"))
 
     self.UI.setAttribute("PreviousPageLabel", "text", translate("LABEL_PREVIOUS_PAGE"))
+    self.UI.setAttribute("NextPageLabel", "text", translate("LABEL_NEXT_PAGE"))
 
---Base game
-    initializeCheckbox(COLUMN_1, ROW_1, 'BaseDisableRoads', translate({"TOOLTIP_DISABLE_FEATURE", {'{s1}', translate("Road")}}))
-    initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1, 'BaseDisableCities', translate({"TOOLTIP_DISABLE_FEATURE", {'{s1}', translate("City")}}))
-    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1, 'BaseDisableCloisters', translate({"TOOLTIP_DISABLE_FEATURE", {'{s1}', translate("Cloister")}}))
-    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, ROW_1, 'BaseDisableFarms', translate({"TOOLTIP_DISABLE_FEATURE", {'{s1}', translate("Field")}}))
-    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 4, ROW_1, 'BaseNerfSmallCity', translate("TOOLTIP_NERF_SMALL_CITIES"))
+    -- initializeCheckbox(COLUMN_1, ROW_1, 'BesiegersTiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1, 'CiGTiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1, 'CatharsTiles', "")
+    initializeCheckbox(COLUMN_1, ROW_1 - ROW_SPACING, 'DarmstadtTiles', translate("TOOLTIP_DARMSTADT"))
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1 - ROW_SPACING, 'FestivalTiles', "")
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1 - ROW_SPACING, 'GamesQuarterlyTiles', translate("TOOLTIP_GAMES_QUARTERLY"))
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, ROW_1 - ROW_SPACING, 'HalflingsITiles', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 4, ROW_1 - ROW_SPACING, 'HalflingsIITiles', "")
+    -- initializeCheckbox(COLUMN_1, ROW_1 - ROW_SPACING * 2, 'LaPorxadaTiles', "")
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1 - ROW_SPACING * 2, 'LabyrinthTiles', translate("TOOLTIP_LABYRINTH"))
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1 - ROW_SPACING * 2, 'LittleBuildings', "")
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, ROW_1 - ROW_SPACING * 2, 'Phantoms', translate("TOOLTIP_PHANTOMS"))
+    -- initializeCheckbox(COLUMN_1, ROW_1 - ROW_SPACING * 3, 'Plague', "")
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1 - ROW_SPACING * 3, 'SiegeTiles', "")
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1 - ROW_SPACING * 3, 'SpielPromoTiles', translate("TOOLTIP_SPIEL_PROMO"))
+    -- initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, ROW_1 - ROW_SPACING * 3, 'Tunnel', "")
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 4, ROW_1 - ROW_SPACING * 3, 'RussianPromoTiles', translate("TOOLTIP_WE_GO_TO_CARCASSONNE"))
+    --monastery replacements (below their own category label)
+    initializeCheckbox(COLUMN_1, MONASTERY_ROW, 'MiGTiles', translate("TOOLTIP_MONASTERY_REPLACEMENT"))
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING, MONASTERY_ROW, 'MiNBTiles', translate("TOOLTIP_MONASTERY_REPLACEMENT"))
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, MONASTERY_ROW, 'JBTiles', translate("TOOLTIP_MONASTERY_REPLACEMENT"))
+    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, MONASTERY_ROW, 'RFCTiles', translate("TOOLTIP_MONASTERY_REPLACEMENT"))
+end
 
---The Tower
-    initializeCheckbox(COLUMN_1, ROW_1 - ROW_SPACING, 'TowerNerfTowers', translate("TOOLTIP_REDUCE_TOWER_RANGE"))
+--the monastery replacements exclude each other, unless the house rule MonasteryMixTypes (page 7) is on
+local MONASTERY_REPLACEMENTS = {'MiGTiles', 'MiNBTiles', 'JBTiles', 'RFCTiles'}
 
---Rivers/River II
-    initializeCheckbox(COLUMN_1, ROW_1 - ROW_SPACING * 2, 'RiverMixAll', translate("TOOLTIP_RIVER_MIX_TILES"))
-    initializeCheckbox(COLUMN_1 - COLUMN_SPACING, ROW_1 - ROW_SPACING * 2, 'RiverAllowUTurns', translate("TOOLTIP_RIVER_ALLOW_U_TURNS"))
-    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 2, ROW_1 - ROW_SPACING * 2, 'RiverAllowUnconnected', translate("TOOLTIP_RIVER_ALLOW_UNCONNECTED"))
-    initializeCheckbox(COLUMN_1 - COLUMN_SPACING * 3, ROW_1 - ROW_SPACING * 2, 'RIIDisablePigherd', translate("TOOLTIP_DISABLE_PIG_HERD"))
-
---City of Carcassonne
-    initializeCheckbox(COLUMN_1, ROW_1 - ROW_SPACING * 3, 'CoCNoCount', translate("TOOLTIP_DISABLE_COUNT"))
+local function onMonasteryReplacementToggle(sPlayer, key)
+    if Global.call('getControlPanelState', {key = 'MonasteryMixTypes'}) then
+        onSingleCheckboxToggle(sPlayer, key)
+        return
+    end
+    if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
+    local value = not Global.call('getControlPanelState', {key = key})
+    for _, other in ipairs(MONASTERY_REPLACEMENTS) do
+        if other == key or value then
+            local otherValue = (other == key) and value
+            Global.call('setControlPanelState', {key = other, value = otherValue})
+            self.editButton({index = btnIDs[getCheckboxButtonKey(other)], label = otherValue and 'X' or ''})
+        end
+    end
 end
 
 function localizeUI(language)
     if language == 'nl-NL' then
-        --ControlPanelExpansionLabel
-        self.UI.setAttribute("BaseGameHouseRulesLabel", "fontSize", 56)
-        self.UI.setAttribute("TowerExpansionLabel", "fontSize", 56)
-        self.UI.setAttribute("RiverHouseRulesLabel", "fontSize", 56)
-        self.UI.setAttribute("CoCHouseRulesLabel", "fontSize", 56)
-        --ControlPanelItemLabel
-        self.UI.setAttribute("BaseDisableRoadsLabel", "fontSize", 40)
-        self.UI.setAttribute("BaseDisableCitiesLabel", "fontSize", 40)
-        self.UI.setAttribute("BaseDisableCloistersLabel", "fontSize", 40)
-        self.UI.setAttribute("BaseDisableFarmsLabel", "fontSize", 40)
-        self.UI.setAttribute("BaseNerfSmallCityLabel", "fontSize", 40)
-        self.UI.setAttribute("TowerNerfTowersLabel", "fontSize", 40)
-        self.UI.setAttribute("RiverMixAllLabel", "fontSize", 40)
-        self.UI.setAttribute("RiverAllowUTurnsLabel", "fontSize", 40)
-        self.UI.setAttribute("RiverAllowUnconnectedLabel", "fontSize", 40)
-        self.UI.setAttribute("RIIDisablePigherdLabel", "fontSize", 40)
-        self.UI.setAttribute("CoCNoCountLabel", "fontSize", 40)
         --ControlPanelPageLabel
         self.UI.setAttribute("NextPageLabel", "width", 310)
     end
-    if language == 'ru-RU' then
-        self.UI.setAttribute("BaseNerfSmallCityLabel", "fontSize", 42)
-        self.UI.setAttribute("TowerNerfTowersLabel", "fontSize", 40)
-        self.UI.setAttribute("RiverMixAllLabel", "fontSize", 40)
-        self.UI.setAttribute("RIIDisablePigherdLabel", "fontSize", 48)
-    end
 end
 
-function onBaseDisableRoadsToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'BaseDisableRoads')
+
+function onBesiegersTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'BesiegersTiles')
 end
 
-function onBaseDisableCitiesToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'BaseDisableCities')
+function onCiGTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'CiGTiles')
 end
 
-function onBaseDisableCloistersToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'BaseDisableCloisters')
+function onCatharsTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'CatharsTiles')
 end
 
-function onBaseDisableFarmsToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'BaseDisableFarms')
+function onDarmstadtTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'DarmstadtTiles')
 end
 
-function onBaseNerfSmallCityToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'BaseNerfSmallCity')
+function onFestivalTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'FestivalTiles')
 end
 
-function onTowerNerfTowersToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'TowerNerfTowers')
+function onGamesQuarterlyTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'GamesQuarterlyTiles')
 end
 
-function onRiverMixAllToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'RiverMixAll')
+function onHalflingsITilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'HalflingsITiles')
 end
 
-function onRiverAllowUTurnsToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'RiverAllowUTurns')
+function onHalflingsIITilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'HalflingsIITiles')
 end
 
-function onRiverAllowUnconnectedToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'RiverAllowUnconnected')
+function onLaPorxadaTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'LaPorxadaTiles')
 end
 
-function onRIIDisablePigherdToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'RIIDisablePigherd')
+function onLabyrinthTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'LabyrinthTiles')
 end
 
-function onCoCNoCountToggle(Object, sPlayer)
-    onSingleCheckboxToggle(sPlayer, 'CoCNoCount')
+function onLittleBuildingsToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'LittleBuildings')
+end
+
+function onMiGTilesToggle(Object, sPlayer)
+    onMonasteryReplacementToggle(sPlayer, 'MiGTiles')
+end
+
+function onMiNBTilesToggle(Object, sPlayer)
+    onMonasteryReplacementToggle(sPlayer, 'MiNBTiles')
+end
+
+function onJBTilesToggle(Object, sPlayer)
+    onMonasteryReplacementToggle(sPlayer, 'JBTiles')
+end
+
+function onRFCTilesToggle(Object, sPlayer)
+    onMonasteryReplacementToggle(sPlayer, 'RFCTiles')
+end
+
+function onPhantomsToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'Phantoms')
+end
+
+function onSiegeTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'SiegeTiles')
+end
+
+function onSpielPromoTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'SpielPromoTiles')
+end
+
+function onTunnelToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'Tunnel')
+end
+
+function onRussianPromoTilesToggle(Object, sPlayer)
+    onSingleCheckboxToggle(sPlayer, 'RussianPromoTiles')
 end
 ----#include !\TTSCarcassonne\scripts\control_panel_page_6

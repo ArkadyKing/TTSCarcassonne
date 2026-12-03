@@ -1,6 +1,9 @@
 --Encapsulate the behavior of the Bridges, Castles & Bazaars expansion (BCnB)
 --Rules: bcb.txt, implementation notes: docs/bcb_plan.md
 
+-- private functions
+local BCnBApplyBridge, BCnBBazaarTileRemoved, BCnBBazaarTurnNotification, BCnBBeginTilePlacement, BCnBBridgeFeatureMapPositionAt, BCnBBridgeMarkerHeight, BCnBBridgePositionAt, BCnBBridgesRemaining, BCnBBuildCastle, BCnBCastlesInField, BCnBCastlesRemaining, BCnBCheckAddedTileForBazaar, BCnBEndTurn, BCnBFigureYaw, BCnBFindBridgeForPlacement, BCnBFinishAuction, BCnBInitializeScoreSummary, BCnBNextBazaarTurn, BCnBOfferCastle, BCnBScoreCastles, BCnBShowAuction, BCnBShowCastleButtons, BCnBStartBazaar, BCnBTileHasBazaar, BCnBTileRemoved, BCnBTryPlaceBridge
+
 --bridges on the board: [tile guid] = {sides = {a, b}, owner = <color>, piece = <bridge figure guid>}
 --sides are indexes into the tile data's `sides` table (tile-local, so they don't change when the play area shifts)
 local bcnbBridges = {}
@@ -167,10 +170,10 @@ local function bcnbRebuildTile(x, z)
     local cell = tileGrid[x][z]
     local tile = getObjectFromGUID(cell.tile_guid)
     local rotation = cell.rotation
-    local savedX, savedZ = lastPlacedTileX, lastPlacedTileZ
-    removeTile(x, z, tile)
-    addTile(x, z, tile, rotation, false, true)
-    lastPlacedTileX, lastPlacedTileZ = savedX, savedZ
+    keepingLastPlacedTile(function()
+        removeTile(x, z, tile)
+        addTile(x, z, tile, rotation, false, true)
+    end)
 end
 
 --a bridge figure of this player that is not on the board yet
@@ -343,7 +346,8 @@ end
 --A figure is on the bridge only if it stands on top of it: figures that were on the tile before the bridge
 --stay under it, on their own feature. The height comes from the getFigureTileLocation call that precedes every lookup.
 local function bcnbOnBridge(position, x, z)
-    if lastFigureTileLocationY == nil or lastFigureTileLocationY < TABLE_SURFACE_Y + TILE_THICKNESS + 1.5 * BCNB_BRIDGE_HALF_HEIGHT then
+    local figureHeight = lastFigureTileLocationHeight()
+    if figureHeight == nil or figureHeight < TABLE_SURFACE_Y + TILE_THICKNESS + 1.5 * BCNB_BRIDGE_HALF_HEIGHT then
         return false
     end
     --direction of the bridge's axis: the quadrant position of one of its ends (same formula as findClosestPosition)
@@ -580,6 +584,131 @@ function BCnBIsCastleFigure(obj)
     return false
 end
 
+--The fairy goes next to the castle followers: one of the 2 spots beside them along the seam between the castle tiles
+--(the broad sides of the follower). A fairy dropped anywhere on the castle token is put on the nearer spot;
+--outside the token it is not pulled in (without a token: within BCNB_FAIRY_SPOT_RADIUS of a spot).
+BCNB_FAIRY_SPOT_OFFSET = 0.45
+BCNB_FAIRY_SPOT_RADIUS = 0.3
+
+--the 2 fairy spots of a castle beside the first castle follower (it stands in the middle of the castle), or nil if a tile is missing.
+--The first spot is the one shown while the fairy is held.
+local function bcnbCastleFairySpots(castle)
+    local x1, z1 = bcnbFindTileByGuid(castle.tiles[1])
+    local x2, z2 = bcnbFindTileByGuid(castle.tiles[2])
+    if x1 == nil or x2 == nil then return nil end
+    local p1, p2 = bcnbTileWorldPosition(x1, z1), bcnbTileWorldPosition(x2, z2)
+    local cx, cz = (p1.x + p2.x) / 2, (p1.z + p2.z) / 2
+    local y = TABLE_SURFACE_Y + 0.8
+    local d = BCNB_FAIRY_SPOT_OFFSET
+    if x1 == x2 then
+        --the tiles lie one behind the other along z: the seam runs along x
+        return {{x = cx - d, y = y, z = cz}, {x = cx + d, y = y, z = cz}}
+    end
+    return {{x = cx, y = y, z = cz - d}, {x = cx, y = y, z = cz + d}}
+end
+
+--height at which the fairy stands on top of the castle token
+local function bcnbFairyHeightOnCastle(castle, fairy, default)
+    local token = castle.token ~= nil and getObjectFromGUID(castle.token) or nil
+    if token == nil then return default end
+    local tokenBounds = token.getBounds()
+    local fairyBounds = fairy.getBounds()
+    local fairyBottomOffset = fairy.getPosition().y - (fairyBounds.center.y - fairyBounds.size.y / 2)
+    return tokenBounds.center.y + tokenBounds.size.y / 2 + fairyBottomOffset
+end
+
+--true if the position lies on the castle token (seen from above)
+local function bcnbOnCastleToken(castle, position)
+    local token = castle.token ~= nil and getObjectFromGUID(castle.token) or nil
+    if token == nil then return nil end
+    local bounds = token.getBounds()
+    return math.abs(position.x - bounds.center.x) <= bounds.size.x / 2 and math.abs(position.z - bounds.center.z) <= bounds.size.z / 2
+end
+
+--The castle the fairy is assigned to, or nil: the fairy stands on the castle token (it is then put on the nearer fairy spot).
+--A fairy in a castle protects no tile from the dragon (the castle is not on a single tile),
+--gives the usual point at the start of its owner's turn and 3 points when the castle scores.
+--includeDone: also a castle that has scored (the fairy may still stand on its token)
+--returns castle, castle id, spot
+function BCnBFairyCastle(fairy, includeDone)
+    if fairy == nil or next(bcnbCastles) == nil then return nil end
+    local fairyPos = fairy.getPosition()
+    local best, bestId, bestSpot, bestDistance = nil, nil, nil, nil
+    for id, castle in pairs(bcnbCastles) do
+        if includeDone or not castle.done then
+            local onToken = bcnbOnCastleToken(castle, fairyPos)
+            if onToken ~= false then
+                for _, spot in ipairs(bcnbCastleFairySpots(castle) or {}) do
+                    local distance = (spot.x - fairyPos.x) ^ 2 + (spot.z - fairyPos.z) ^ 2
+                    --on the token any distance counts; without a token only a drop close to a spot
+                    if onToken or distance <= BCNB_FAIRY_SPOT_RADIUS ^ 2 then
+                        if bestDistance == nil or distance < bestDistance then
+                            best, bestId, bestSpot, bestDistance = castle, id, spot, distance
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best, bestId, bestSpot
+end
+
+--puts the fairy on the spot of its castle, standing on top of the castle token, and locks it
+--(the fairy is locked right after it is placed, so it must not be left to fall)
+function BCnBPutFairyOnCastleSpot(fairy, castle, spot)
+    fairy.setRotation({0, fairy.getRotation().y, 0})
+    fairy.setPosition({spot.x, bcnbFairyHeightOnCastle(castle, fairy, spot.y), spot.z})
+    fairy.setLock(true)
+end
+
+--shows a ghost of the fairy on one spot of each of the player's open castles while the fairy is held
+--(removed with the other hint markers)
+function BCnBShowFairyCastleSpots(player, fairy)
+    local markers = {}
+    for _, castle in pairs(bcnbCastles) do
+        if not castle.done and castle.owner == player then
+            local spots = bcnbCastleFairySpots(castle)
+            if spots ~= nil then
+                local spot = spots[1]
+                local marker = spawnObject({type = "Custom_model", position = {spot.x, bcnbFairyHeightOnCastle(castle, fairy, spot.y), spot.z},
+                                            rotation = {0, fairy.getRotation().y, 0}, scale = fairy.getScale(), sound = false,
+                                            callback_owner = Global, callback = "identifyFeature"})
+                marker.setCustomObject(fairy.getCustomObject())
+                local tint = fairy.getColorTint()
+                marker.setColorTint({r = tint.r, g = tint.g, b = tint.b, a = FIGURE_MARKER_ALPHA})
+                table.insert(featureMarkers, marker)
+                table.insert(markers, marker)
+            end
+        end
+    end
+    --the collider of a custom model can only be turned off one frame after setCustomObject
+    if #markers > 0 then
+        Wait.frames(function()
+            for _, marker in ipairs(markers) do
+                if marker ~= nil and not marker.isDestroyed() then
+                    for _, collider in ipairs({"BoxCollider", "MeshCollider"}) do
+                        if marker.getComponent(collider) ~= nil then marker.getComponent(collider).set("enabled", false) end
+                    end
+                end
+            end
+        end, 1)
+    end
+    return #markers > 0
+end
+
+--the followers in the castle the fairy is assigned to (none once the castle has scored), or nil if the fairy is not on a castle
+function BCnBFairyCastleFigures(fairy)
+    local castle = BCnBFairyCastle(fairy, true)
+    if castle == nil then return nil end
+    local figures = {}
+    if castle.done then return figures, castle.owner end
+    for _, guid in ipairs(castle.figures) do
+        local obj = getObjectFromGUID(guid)
+        if obj ~= nil then table.insert(figures, obj) end
+    end
+    return figures, castle.owner
+end
+
 --tiles of the castle fief: the 2 castle tiles and the 2 tiles on each side of them
 local function bcnbCastleFief(castle)
     local x1, z1 = bcnbFindTileByGuid(castle.tiles[1])
@@ -594,10 +723,28 @@ local function bcnbCastleFief(castle)
     return fief
 end
 
+--true if the small city consists of two semicircular city segments (CAR: the castle token must cover the city completely).
+--Tiles whose city segment is not semicircular (witch-hat, triangular, squarish, with a city bridge...) are marked
+--with notSemicircularCity = true in the tile data.
+local function bcnbIsSemicircularCity(featureNum)
+    for _, column in pairs(tileGrid) do
+        for _, cell in pairs(column) do
+            for _, fnum in pairs(cell.featureMap) do
+                if fnum == featureNum then
+                    if getTileDataForTile(getObjectFromGUID(cell.tile_guid)).notSemicircularCity then return false end
+                    break
+                end
+            end
+        end
+    end
+    return true
+end
+
 --owner and followers of a completed small city that may become a castle, or nil
 local function bcnbCastleCandidate(featureNum, featureFollowers)
     local feature = featureList[featureNum]
     if feature.nameOfFeature ~= 'City' or feature.numTiles ~= 2 or #featureFollowers == 0 then return nil end
+    if not bcnbIsSemicircularCity(featureNum) then return nil end
     local owner = nil
     local figures = {}
     for _, follower in ipairs(featureFollowers) do
@@ -611,6 +758,31 @@ local function bcnbCastleCandidate(featureNum, featureFollowers)
     return owner, figures
 end
 
+--The AI builds a castle while enough of the game is left and its fief touches an unfinished feature that would score
+--clearly more than the 4 points of the small city (the castle scores the first feature completed in its fief).
+--entry: the small city from bcnbCompleteFeatures
+local function bcnbAIWantsCastle(entry)
+    if tileSupplyCount() / #activePlayers < 5 or #entry.cells ~= 2 then return false end
+    local castleTiles = {}
+    for _, cell in ipairs(entry.cells) do
+        table.insert(castleTiles, tileGrid[cell.x][cell.z].tile_guid)
+    end
+    local best = 0
+    for cellKey, _ in pairs(bcnbCastleFief({tiles = castleTiles})) do
+        local coord = string.split(cellKey, '-')
+        local x, z = tonumber(coord[1]), tonumber(coord[2])
+        if tileGridOccupied(x, z) then
+            for _, featureNum in pairs(tileGrid[x][z].featureMap) do
+                local feature = featureList[featureNum]
+                if feature ~= nil and feature.numOpenings > 0 and table.contains(BCNB_CASTLE_TRIGGER_FEATURES, feature.nameOfFeature) then
+                    best = math.max(best, bcnbFeaturePoints(feature))
+                end
+            end
+        end
+    end
+    return best >= 7
+end
+
 --Called by scoreFeatures for every completed feature with followers. Offers to turn a completed small city into a castle.
 --returns true if the game now waits for the owner's decision
 function BCnBOfferCastle(featureNum, featureFollowers)
@@ -619,8 +791,7 @@ function BCnBOfferCastle(featureNum, featureFollowers)
     if owner == nil then return false end
     local entry = bcnbCompleteFeatures()[featureNum]
     if entry == nil or bcnbDeclinedCastles[entry.key] or bcnbCastleKeys()[entry.key] then return false end
-    if bcnbIsAIPlayer(owner) then
-        --the AI keeps it simple and scores its small cities
+    if bcnbIsAIPlayer(owner) and not bcnbAIWantsCastle(entry) then
         bcnbDeclinedCastles[entry.key] = true
         return false
     end
@@ -633,6 +804,11 @@ end
 --(re)creates the castle choice buttons, also after loading a game
 function BCnBShowCastleButtons()
     if bcnbPendingCastle == nil then return end
+    if bcnbIsAIPlayer(bcnbPendingCastle.owner) then
+        --the AI already decided to build the castle (bcnbAIWantsCastle)
+        Timer.create({identifier = 'BCnBAICastle' .. os.clock(), function_name = 'BCnBAIAcceptCastle', function_owner = nil, parameters = nil, delay = 1.0})
+        return
+    end
     local follower = getObjectFromGUID(bcnbPendingCastle.figures[1])
     if follower == nil then return end
     local points = bcnbFeaturePoints(featureList[bcnbPendingCastle.featureNum])
@@ -726,9 +902,7 @@ function BCnBBuildCastle(featureNum, owner, figures, key)
     return true
 end
 
-function BCnBCastleButton(object, sPlayer)
-    if not bcnbCastleButtonAllowed(sPlayer) then return end
-    bcnbClearCastleButtons()
+local function bcnbAcceptPendingCastle()
     local pending = bcnbPendingCastle
     bcnbPendingCastle = nil
     if not BCnBBuildCastle(pending.featureNum, pending.owner, pending.figures, pending.key) then
@@ -745,6 +919,18 @@ function BCnBCastleButton(object, sPlayer)
         return returnFigures()
     end
     return scoreFeatures()
+end
+
+function BCnBCastleButton(object, sPlayer)
+    if not bcnbCastleButtonAllowed(sPlayer) then return end
+    bcnbClearCastleButtons()
+    return bcnbAcceptPendingCastle()
+end
+
+--the AI's castle (scheduled by BCnBShowCastleButtons)
+function BCnBAIAcceptCastle()
+    if bcnbPendingCastle == nil or not bcnbIsAIPlayer(bcnbPendingCastle.owner) then return end
+    return bcnbAcceptPendingCastle()
 end
 
 function BCnBNoCastleButton(object, sPlayer)
@@ -769,6 +955,13 @@ function BCnBCastlesInField(featureNum)
     return count
 end
 
+--scoring markers for a castle score: the castle tiles and the tiles of the feature that triggered it
+local function bcnbMarkCells(cells)
+    for _, cell in ipairs(cells) do
+        markScoredTile(cell.x, cell.z)
+    end
+end
+
 --State 'score castles': a castle scores the first feature completed in its fief, even one without followers.
 --A castle that scores counts as a completed feature for the castles next to it.
 function BCnBScoreCastles()
@@ -785,7 +978,8 @@ function BCnBScoreCastles()
     local triggers = {}
     for featureNum, entry in pairs(bcnbCompleteFeatures()) do
         local feature = featureList[featureNum]
-        if not bcnbCompleteBefore[entry.key] and not castleKeys[entry.key] and table.contains(BCNB_CASTLE_TRIGGER_FEATURES, feature.nameOfFeature) then
+        if not bcnbCompleteBefore[entry.key] and not castleKeys[entry.key] and table.contains(BCNB_CASTLE_TRIGGER_FEATURES, feature.nameOfFeature) and
+           not monasteryOnlyPriors(featureNum, entry.cells[1].x, entry.cells[1].z) then
             table.insert(triggers, {points = bcnbFeaturePoints(feature), cells = entry.cells})
         end
     end
@@ -794,6 +988,7 @@ function BCnBScoreCastles()
     table.sort(ids)
     local scored = false
     local changed = true
+    resetTraversal()
     while changed do
         changed = false
         for _, id in ipairs(ids) do
@@ -818,9 +1013,16 @@ function BCnBScoreCastles()
                     end
                     allGameMessage({"MESSAGE_CASTLE_SCORE", {'{p1}', getPlayerOwnerName(castle.owner)}, {'{n1}', best.points}}, player_color_tints[castle.owner])
                     scorePoints(castle.owner, 'Castle', best.points, true)
+                    runHooks('castleScored', id, castle.owner, getObjectFromGUID(castle.figures[1]))
                     for _, guid in ipairs(castle.figures) do
-                        if getObjectFromGUID(guid) ~= nil then
+                        local follower = getObjectFromGUID(guid)
+                        if follower ~= nil then
                             table.insert(removedFigures, {guid = guid, winner = true})
+                            --raise the follower in the air, like any other scored follower
+                            follower.setLock(false)
+                            follower.use_gravity = false
+                            follower.interactable = false
+                            follower.setPositionSmooth({follower.getPosition().x, follower.getPosition().y + 2.5, follower.getPosition().z}, false, false)
                         end
                     end
                     --the scored castle is now a completed feature for its neighbours
@@ -829,13 +1031,19 @@ function BCnBScoreCastles()
                         local x, z = bcnbFindTileByGuid(tileGuid)
                         if x ~= nil then table.insert(cells, {x = x, z = z}) end
                     end
+                    bcnbMarkCells(cells)
+                    bcnbMarkCells(best.cells)
                     table.insert(triggers, {points = best.points, cells = cells})
                 end
             end
         end
     end
     if scored and #removedFigures > 0 then
-        --the castle followers go home; the state comes back here and finds nothing new to score
+        --the castle followers spin and go home; the state comes back here and finds nothing new to score
+        if showMarkers == 'Both' or showMarkers == 'Scoring' then
+            Timer.create({identifier = os.clock(), function_name = 'praiseFigures', function_owner = nil, parameters = nil, delay = 0.9})
+            return
+        end
         return returnFigures()
     end
     for _, castle in pairs(bcnbCastles) do
@@ -876,23 +1084,18 @@ local bcnbBazaarPending = nil
 --  {host = <index>, count = <tiles to reveal>, tiles = {<guid>...}, owner = {[guid] = <index>},
 --   phase = 'reveal' | 'choose' | 'bid' | 'decide', auctioneer = <index>, chosen = <guid>,
 --   bidders = {<index>...}, bidPos = n, highBid = n, highBidder = <index>, offer = n, step = n,
---   builderAwaiting = bool, builderTaken = bool}
+--   suspended = <what the host's turn left for later, see the suspendTurn hook>}
 local bcnbAuction = nil
+--the AI rating of the auction tiles that is running (nil when none)
+local bcnbAIEvaluation = nil
 --the bazaar round after the auction (nil when none):
---  {host = <index>, queue = {{player = <index>, tile = <guid>, placed = bool}...}, pos = n, builderAwaiting =, builderTaken =}
+--  {host = <index>, queue = {{player = <index>, tile = <guid>, placed = bool}...}, pos = n, suspended =}
 local bcnbBazaarRound = nil
 
 local BCNB_BAZAAR_TILE_GAP = 2.4 --distance between the revealed tiles
 
 local function bcnbNextIndex(index)
     return index % #activePlayers + 1
-end
-
-local function bcnbTilesInStack()
-    local tileStack = getObjectFromGUID(tileStack_GUID)
-    if tileStack ~= nil then return tileStack.getQuantity() end
-    if finalTile_GUID ~= nil and getObjectFromGUID(finalTile_GUID) ~= nil then return 1 end
-    return 0
 end
 
 --true if this player may click for the given color (the seated player or the hotseat owner, never for an AI)
@@ -953,9 +1156,43 @@ local function bcnbAIBazaarValue(guid)
     return value
 end
 
---the most points the AI pays for a tile
-local function bcnbAIMaxBid(guid)
-    return math.floor(bcnbAIBazaarValue(guid) * 0.6)
+--worth of an auction tile for an AI player: the score of its best placement as the easy AI rates the move
+--(see BCnBAIEvaluateAuctionTiles), or the rough worth above while that is not known
+local function bcnbAIWorth(color, guid)
+    local values = bcnbAuction.aiValues and bcnbAuction.aiValues[color]
+    if values == nil or values[guid] == nil then return bcnbAIBazaarValue(guid) end
+    return values[guid]
+end
+
+--the most points the AI pays for a tile: what it is worth more than the tile the player would get otherwise
+--(the average of the other tiles still without an owner)
+local function bcnbAIMaxBid(guid, color)
+    local others, count = 0, 0
+    for _, other in ipairs(bcnbAuction.tiles) do
+        if other ~= guid and bcnbAuction.owner[other] == nil then
+            others = others + bcnbAIWorth(color, other)
+            count = count + 1
+        end
+    end
+    local alternative = 0
+    if count > 0 then alternative = others / count end
+    return math.max(0, math.floor(bcnbAIWorth(color, guid) - alternative))
+end
+
+--player index whose move the AI makes in the current auction step
+local function bcnbAIActingIndex()
+    if bcnbAuction.phase == 'bid' then return bcnbAuction.bidders[bcnbAuction.bidPos] end
+    return bcnbAuction.auctioneer
+end
+
+--the AI module rated the auction tiles for an AI player (see BCnBBazaarAIAct)
+local function bcnbAIRated(request, values)
+    bcnbAIEvaluation = nil
+    if bcnbAuction ~= nil and request.step == bcnbAuction.step then
+        if bcnbAuction.aiValues == nil then bcnbAuction.aiValues = {} end
+        bcnbAuction.aiValues[activePlayers[request.index]] = values
+        BCnBBazaarAIAct({step = request.step})
+    end
 end
 
 --points move between players during the auction (scores may become negative)
@@ -1004,28 +1241,23 @@ function BCnBStartBazaar()
     if not bcnbBazaarPending then return false end
     bcnbBazaarPending = nil
     if #activePlayers < 2 then return false end
-    if bcnbTilesInStack() < #activePlayers then
+    if tileSupplyCount() < #activePlayers then
         allGameMessage({"MESSAGE_BAZAAR_NOT_ENOUGH_TILES"}, NEUTRAL_COLOR)
         return false
     end
-    bcnbAuction = {host = currentPlayer, count = #activePlayers, tiles = {}, owner = {}, phase = 'reveal', step = 0,
-                   builderAwaiting = hasBuilderAwaitingAction, builderTaken = hasAlreadyTakenBuilderTile}
-    turnState = 'bazaar auction'
+    --the other players play their bought tiles inside this turn: what the host still has to do waits
+    local suspended = {}
+    runHooks('suspendTurn', suspended)
+    bcnbAuction = {host = currentPlayer, count = #activePlayers, tiles = {}, owner = {}, phase = 'reveal', step = 0, suspended = suspended}
     allGameMessage({"MESSAGE_BAZAAR_START"}, NEUTRAL_COLOR)
-    startLuaCoroutine(Global, 'BCnBRevealBazaarTiles')
+    --the state handler (BCnBShowAuction) reveals the tiles
+    nextState('bazaar')
     return true
 end
 
 --where the revealed tiles lie: in a row next to the tile stack
 local function bcnbBazaarTilePosition(i)
-    local base = {x = 6.36, z = 23.85}
-    local tileStack = getObjectFromGUID(tileStack_GUID)
-    if tileStack ~= nil then
-        local pos = tileStack.getPosition()
-        base = {x = pos.x, z = pos.z}
-    elseif lastTileStackPosition ~= nil then
-        base = lastTileStackPosition
-    end
+    local base = tileSupplyPosition() or {x = 6.36, z = 23.85}
     return {x = base.x + 3.0 + (i - 1) * BCNB_BAZAAR_TILE_GAP, y = TABLE_SURFACE_Y + 0.1, z = base.z}
 end
 
@@ -1034,20 +1266,16 @@ function BCnBRevealBazaarTiles()
     while bcnbAuction ~= nil and #bcnbAuction.tiles < bcnbAuction.count do
         local position = bcnbBazaarTilePosition(#bcnbAuction.tiles + 1)
         local tile = nil
-        local tileStack = getObjectFromGUID(tileStack_GUID)
-        if tileStack ~= nil then
-            tile = tileStack.takeObject({position = position, rotation = {0, 180, 0}, smooth = false})
+        if tileSupplyHasDeck() then
+            tile = tileSupplyTake({position = position, rotation = {0, 180, 0}, smooth = false})
         else
             --the deck was used up: the last tile is a single object, which may need a moment to be found
             local waited = 0
-            while (finalTile_GUID == nil or getObjectFromGUID(finalTile_GUID) == nil) and waited < 60 do
+            while tileSupplyIsEmpty() and waited < 60 do
                 coroutine.yield(0)
                 waited = waited + 1
             end
-            if finalTile_GUID ~= nil then
-                tile = getObjectFromGUID(finalTile_GUID)
-                finalTile_GUID = nil
-            end
+            tile = tileSupplyTake()
             if tile ~= nil then
                 tile.setPosition(position)
                 tile.setRotation({0, 180, 0})
@@ -1300,26 +1528,41 @@ end
 --the AI's move in the auction; ignored if the auction moved on since it was scheduled
 function BCnBBazaarAIAct(params)
     if bcnbAuction == nil or params.step ~= bcnbAuction.step then return end
+    local index = bcnbAIActingIndex()
+    local color = activePlayers[index]
+    --rate the tiles for this player first (once per auction) with the AI's move evaluation; it is available
+    --once an AI player had a turn, until then the rough worth (bcnbAIBazaarValue) is used
+    if bcnbAuction.aiValues == nil or bcnbAuction.aiValues[color] == nil then
+        if bcnbAIEvaluation ~= nil then return end
+        local request = {index = index, step = bcnbAuction.step}
+        if anyHook('rateTilesForAI', index, bcnbAuction.tiles, function(values) bcnbAIRated(request, values) end) then
+            bcnbAIEvaluation = request
+            return
+        end
+    end
     if bcnbAuction.phase == 'choose' then
-        local best, bestValue = nil, -1
+        --put up the tile that is worth the most to this player
+        local best, bestValue = nil, nil
         for _, guid in ipairs(bcnbAuction.tiles) do
-            if bcnbAuction.owner[guid] == nil and bcnbAIBazaarValue(guid) > bestValue then
-                best, bestValue = guid, bcnbAIBazaarValue(guid)
+            if bcnbAuction.owner[guid] == nil and (bestValue == nil or bcnbAIWorth(color, guid) > bestValue) then
+                best, bestValue = guid, bcnbAIWorth(color, guid)
             end
         end
         if best ~= nil then bcnbChooseTile(best) end
     elseif bcnbAuction.phase == 'bid' then
-        local bidder = bcnbAuction.bidders[bcnbAuction.bidPos]
-        local maxBid = bcnbAIMaxBid(bcnbAuction.chosen)
-        if bidder == bcnbAuction.auctioneer then
+        local maxBid = bcnbAIMaxBid(bcnbAuction.chosen, color)
+        if index == bcnbAuction.auctioneer then
+            --the opening bid: about half of what the tile is worth to the auctioneer
             bcnbPlaceBid(math.floor(maxBid / 2))
         elseif bcnbMinimumBid() <= maxBid then
+            --outbid by the minimum while the tile is still worth it
             bcnbPlaceBid(bcnbMinimumBid())
         else
             bcnbPlaceBid(nil)
         end
     elseif bcnbAuction.phase == 'decide' then
-        bcnbDecide(bcnbAuction.highBid <= bcnbAIMaxBid(bcnbAuction.chosen))
+        --buy the tile if it is worth the highest bid, otherwise sell it to the highest bidder
+        bcnbDecide(bcnbAuction.highBid <= bcnbAIMaxBid(bcnbAuction.chosen, color))
     end
 end
 
@@ -1349,7 +1592,7 @@ function BCnBFinishAuction()
         end
         index = bcnbNextIndex(index)
     end
-    bcnbBazaarRound = {host = bcnbAuction.host, queue = queue, pos = 0, builderAwaiting = bcnbAuction.builderAwaiting, builderTaken = bcnbAuction.builderTaken}
+    bcnbBazaarRound = {host = bcnbAuction.host, queue = queue, pos = 0, suspended = bcnbAuction.suspended}
     bcnbAuction = nil
     allGameMessage({"MESSAGE_BAZAAR_ROUND_START"}, NEUTRAL_COLOR)
     return BCnBNextBazaarTurn()
@@ -1360,18 +1603,16 @@ function BCnBNextBazaarTurn()
     bcnbBazaarRound.pos = bcnbBazaarRound.pos + 1
     local entry = bcnbBazaarRound.queue[bcnbBazaarRound.pos]
     if entry ~= nil then
-        currentPlayer = entry.player
-        turnState = 'begin turn'
-        return stateHandler()
+        passTurnTo(entry.player)
+        return gotoState('begin turn')
     end
     local round = bcnbBazaarRound
     bcnbBazaarRound = nil
-    currentPlayer = round.host
-    hasBuilderAwaitingAction = round.builderAwaiting
-    hasAlreadyTakenBuilderTile = round.builderTaken
+    passTurnTo(round.host)
+    --games saved before the suspendTurn hook kept the builder's state in the round
+    runHooks('resumeTurn', round.suspended or {builderAwaiting = round.builderAwaiting, builderTaken = round.builderTaken})
     allGameMessage({"MESSAGE_BAZAAR_ROUND_OVER"}, NEUTRAL_COLOR)
-    turnState = 'check for extra builder turn'
-    return stateHandler()
+    return gotoState('check for extra builder turn')
 end
 
 --Called by endTurn. During the auction the turn cannot be skipped; during the bazaar round the next bought tile is played.
@@ -1392,8 +1633,7 @@ end
 --state handler of 'bazaar auction', also used after loading a game
 function BCnBShowAuction()
     if bcnbAuction == nil then
-        turnState = 'check for extra builder turn'
-        return stateHandler()
+        return nextState('bazaar over')
     end
     if bcnbAuction.phase == 'reveal' then
         startLuaCoroutine(Global, 'BCnBRevealBazaarTiles')
@@ -1435,8 +1675,7 @@ function BCnBBazaarTileRemoved(tileGuid)
     end
 end
 
---Restore any saved data from BCnB expansion
-function BCnBLoadData(saved_data)
+addHook('loadData', function(saved_data)
     bcnbBridges = saved_data.bcnbBridges or {}
     --`or nil`: older saves hold `false` for empty values, which the `~= nil` checks would take for real data
     bcnbTurnBridge = saved_data.bcnbTurnBridge or nil
@@ -1450,10 +1689,8 @@ function BCnBLoadData(saved_data)
     bcnbBazaarPending = saved_data.bcnbBazaarPending or nil
     bcnbAuction = saved_data.bcnbAuction or nil
     bcnbBazaarRound = saved_data.bcnbBazaarRound or nil
-end
-
---Save data from BCnB expansion
-function BCnBSaveData(saved_data)
+end)
+addHook('saveData', function(saved_data)
     saved_data.bcnbBridges = bcnbBridges
     saved_data.bcnbTurnBridge = bcnbTurnBridge
     saved_data.bcnbCastles = bcnbCastles
@@ -1463,4 +1700,61 @@ function BCnBSaveData(saved_data)
     saved_data.bcnbBazaarPending = bcnbBazaarPending
     saved_data.bcnbAuction = bcnbAuction
     saved_data.bcnbBazaarRound = bcnbBazaarRound
-end
+end)
+addHook('initializeScoreSummary', BCnBInitializeScoreSummary)
+--a hill tile is lifted to bury a tile under it (Hills & Sheep): its bridge goes up with it, so the tile does not fall onto it...
+addHook('hillTileLifted', function(tile)
+    local bridge = bcnbBridges[tile.getGUID()]
+    local piece = bridge ~= nil and bridge.piece ~= nil and getObjectFromGUID(bridge.piece) or nil
+    if piece ~= nil then
+        local position = piece.getPosition()
+        piece.setPositionSmooth({position.x, position.y + 3, position.z}, false, false)
+    end
+end)
+--...and then rests on top of the raised tile
+addHook('tileBuried', function(buriedTile)
+    if lastPlacedTileX == nil or not tileGridOccupied(lastPlacedTileX, lastPlacedTileZ) then return end
+    local cell = tileGrid[lastPlacedTileX][lastPlacedTileZ]
+    local bridge = bcnbBridges[cell.tile_guid]
+    local piece = bridge ~= nil and bridge.piece ~= nil and getObjectFromGUID(bridge.piece) or nil
+    if piece == nil then return end
+    local bounds = getObjectFromGUID(cell.tile_guid).getBounds()
+    local position = piece.getPosition()
+    piece.setLock(true)
+    piece.setPosition({position.x, bounds.center.y + bounds.size.y / 2 + BCNB_BRIDGE_HALF_HEIGHT, position.z})
+end)
+--figures on a bridge stand higher: keep the figure prompt above them
+addHook('figurePromptHeight', function(height)
+    if controlPanelSettings['BCnBBridges'] then return FLOATING_BUTTON_HEIGHT end
+    return height
+end)
+--a bridge turns two field edges of the tile into a road for every rule (edge matching, feature map, traversal, AI)
+addHook('tileData', function(tileData, tile)
+    return BCnBApplyBridge(tile, tileData)
+end)
+--a follower standing on a bridge is on the bridge's road, not on the feature under it
+addHook('figureTilePosition', BCnBBridgePositionAt)
+addHook('figureFeatureMapPosition', BCnBBridgeFeatureMapPositionAt)
+addHook('tileRemoved', BCnBTileRemoved)
+addHook('beginTilePlacement', BCnBBeginTilePlacement)
+addHook('tilePlaced', BCnBCheckAddedTileForBazaar)
+addHook('turnExtras', BCnBStartBazaar)
+addHook('endTurn', BCnBEndTurn)
+--followers in a castle are not on any tile until the castle scores
+addHook('isOffBoardFigure', BCnBIsCastleFigure)
+--a completed small city may become a castle instead of scoring
+addHook('interceptFeatureScoring', function(featureNum, featureFollowers, featureComplete, gameover)
+    return featureComplete and not gameover and BCnBOfferCastle(featureNum, featureFollowers)
+end)
+--castles are worth 1 point more than a city to the farmers of a field
+addHook('fieldBonus', function(bonus, featureNum)
+    return bonus + BCnBCastlesInField(featureNum)
+end)
+
+onState('score castles', BCnBScoreCastles)
+onState('bazaar auction', BCnBShowAuction)
+--a figure on a bridge stands on top of it, turned along the bridge
+addHook('figureStandHeight', BCnBBridgeMarkerHeight)
+addHook('figureYaw', function(yaw, x, z, featureMapPosition)
+    return BCnBFigureYaw(x, z, featureMapPosition, yaw)
+end)

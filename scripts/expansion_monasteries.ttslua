@@ -1,0 +1,187 @@
+--Monastery mini expansions (Monasteries in Germany, Monasteries in Netherlands & Belgium, Japanese Buildings,
+--Romanian Fortified Churches). Their tiles replace the six cloisters of the base game and are marked with
+--specialMonastery = true in the tile data. Rules follow the 3rd edition of the base game:
+--a follower placed on such a monastery is either a monk (normal cloister rules) or a claustral prior:
+--the prior lies on its side, stays until the end of the game and then scores 1 point for every tile in the same row
+--and column as the monastery, up to the first gap in each of the four directions, plus 1 for the monastery itself.
+--The mode is chosen with a button before the follower is placed. It is kept in the pose of the figure
+--(lying = prior), so it survives saving and loading without extra data.
+--Monks and priors on the same monastery are scored separately: the monks like a normal cloister, the priors
+--(majority among the priors) only at the end of the game.
+
+-- private functions
+local monasteryIsAbbot
+
+--true when the next follower placed on a special monastery becomes a claustral prior
+local monasteryAbbotMode = false
+
+--figures that can become a claustral prior (the Ringmaster of Under the Big Top is not in the mod)
+local MONASTERY_PRIOR_TYPES = {'Follower', 'Big Follower', 'Phantom', 'Abbot', 'Wagon'}
+
+--turn states in which a figure is placed on a monastery and may become a prior
+--(not when deploying from the City of Carcassonne: those followers can only be monks)
+local MONASTERY_PRIOR_STATES = {'awaiting figure decision', 'awaiting phantom decision', 'awaiting flier decision',
+                                'awaiting flier decision - phantom', 'replace finished wagons'}
+
+--whether the tile at the given grid position is a monastery mini expansion tile
+function monasteryIsSpecialTile(xIndex, zIndex)
+    if not tileGridOccupied(xIndex, zIndex) then return false end
+    local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
+    return tileData ~= nil and tileData.specialMonastery == true
+end
+
+local function monasteryIsFlierState()
+    return turnState == 'awaiting flier decision' or turnState == 'awaiting flier decision - phantom'
+end
+
+--whether a figure placed on this feature becomes a prior (used while placing the figure)
+--a flier that lands on a monastery that is already surrounded can only become a prior
+function monasteryPlacesAbbot(figure, nameOfFeature, xIndex, zIndex, featureNum)
+    if nameOfFeature ~= 'Cloister' or not table.contains(MONASTERY_PRIOR_TYPES, figure.getVar('figureName')) or
+       not table.contains(MONASTERY_PRIOR_STATES, turnState) or not monasteryIsSpecialTile(xIndex, zIndex) then
+        return false
+    end
+    if monasteryIsFlierState() and featureNum ~= nil and featureList[featureNum].numOpenings == 0 then return true end
+    return monasteryAbbotMode
+end
+
+--whether this figure is a claustral prior: a figure lying on a monastery mini expansion tile
+function monasteryIsAbbot(figure, nameOfFeature, xIndex, zIndex)
+    return nameOfFeature == 'Cloister' and table.contains(MONASTERY_PRIOR_TYPES, figure.getVar('figureName')) and
+           figure.getTransformUp().y < 0.5 and monasteryIsSpecialTile(xIndex, zIndex)
+end
+
+local function monasteryHasAbbot(followers, nameOfFeature, xIndex, zIndex)
+    for _, follower in ipairs(followers) do
+        if monasteryIsAbbot(follower, nameOfFeature, xIndex, zIndex) then return true end
+    end
+    return false
+end
+
+--the followers that take part in this scoring of a cloister: the monks if there are any (the priors stay),
+--otherwise the priors (scored only at the end of the game)
+local function monasteryScoringFollowers(followers, nameOfFeature, xIndex, zIndex)
+    if nameOfFeature ~= 'Cloister' or not monasteryIsSpecialTile(xIndex, zIndex) then return followers end
+    local monks, priors = {}, {}
+    for _, follower in ipairs(followers) do
+        if monasteryIsAbbot(follower, nameOfFeature, xIndex, zIndex) then
+            table.insert(priors, follower)
+        else
+            table.insert(monks, follower)
+        end
+    end
+    if #monks > 0 then return monks end
+    return priors
+end
+
+--whether a completed cloister only has priors on it (it is never completed for them, so it e.g. does not score castles)
+function monasteryOnlyPriors(featureNum, xIndex, zIndex)
+    if featureList[featureNum] == nil or featureList[featureNum].nameOfFeature ~= 'Cloister' or not monasteryIsSpecialTile(xIndex, zIndex) then
+        return false
+    end
+    getActiveFigures()
+    if activeFigures[featureNum] == nil or #activeFigures[featureNum].followers == 0 then return false end
+    return monasteryHasAbbot(monasteryScoringFollowers(activeFigures[featureNum].followers, 'Cloister', xIndex, zIndex), 'Cloister', xIndex, zIndex)
+end
+
+--end of game score of a prior on the monastery at the given grid position
+local function monasteryAbbotScore(xIndex, zIndex)
+    local score = 1
+    for _, direction in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+        local x, z = xIndex + direction[1], zIndex + direction[2]
+        while tileGridOccupied(x, z) do
+            score = score + 1
+            x, z = x + direction[1], z + direction[2]
+        end
+    end
+    return score
+end
+
+--replaces the scoring markers of the cloister traversal (3x3 square) with the tiles a prior scores:
+--the monastery and the tiles in its row and column up to the first gap
+local function monasteryMarkAbbotTiles(xIndex, zIndex)
+    keepOnlyScoredTile(xIndex, zIndex)
+    for _, direction in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+        local x, z = xIndex + direction[1], zIndex + direction[2]
+        while tileGridOccupied(x, z) do
+            markScoredTile(x, z)
+            x, z = x + direction[1], z + direction[2]
+        end
+    end
+end
+
+local function monasteryModeLabel()
+    if monasteryAbbotMode then return translate("BUTTON_LABEL_MONASTERY_PRIOR") end
+    return translate("BUTTON_LABEL_MONASTERY_MONK")
+end
+
+--whether a special monastery on the board has no follower on it yet (a figure that is not bound to the last placed tile
+--could become its prior)
+local function monasteryAnyFreeSpecialMonastery()
+    getActiveFigures()
+    for x, column in pairs(tileGrid) do
+        for z, _ in pairs(column) do
+            if monasteryIsSpecialTile(x, z) then
+                local specialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[x][z].tile_guid)).specialFeatures or {}
+                for specialFeatureNum, _ in pairs(specialFeatures) do
+                    local featureNum = getFeatureNumAt(x, z, specialFeatureNum + 12)
+                    if featureNum ~= nil and featureList[featureNum] ~= nil and featureList[featureNum].nameOfFeature == 'Cloister' and
+                       (activeFigures[featureNum] == nil or #activeFigures[featureNum].followers == 0) then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+--shows the monk/prior button (human players only) when a figure can be placed on a special monastery:
+--the last placed tile has one, or (magic portal, wagon, flier) a free one is anywhere on the board
+--anywhere: true when the figure is not bound to the last placed tile (wagon, flier)
+local function monasteryDisplayModeButton(anywhere)
+    if lastPlacedTileX == nil then return end
+    if getPlayerOwner(actingPlayer()):sub(1,2) == 'AI' then return end
+    if not monasteryIsSpecialTile(lastPlacedTileX, lastPlacedTileZ) then
+        if not (anywhere or anyHook('figureMayLeaveTile')) or not monasteryAnyFreeSpecialMonastery() then return end
+    end
+    monasteryAbbotMode = false
+    local modeButtonParam = {
+       index = 3, label = monasteryModeLabel(), click_function = 'monasteryToggleModeButton', tooltip = translate("TOOLTIP_MONASTERY_MODE"),
+       position = {x=0, y=figurePromptHeight(), z=-2.5 + TILE_SPACING}, width = 1800, height=600, font_size = 200, function_owner = nil
+    }
+    createNormalizedArbitraryButton({x=-lastPlacedTileX * TILE_SPACING + MIDDLE_OFFSET.x, y=TABLE_SURFACE_Y, z=lastPlacedTileZ * TILE_SPACING - MIDDLE_OFFSET.z}, modeButtonParam, true)
+end
+
+function monasteryToggleModeButton(object, sPlayer)
+    if not checkGameButtonPrivileges(sPlayer) then return end
+    monasteryAbbotMode = not monasteryAbbotMode
+    local anchor = getObjectFromGUID(BUTTON_ANCHOR_GUID)
+    for _, button in ipairs(anchor.getButtons() or {}) do
+        if button.click_function == 'monasteryToggleModeButton' then
+            anchor.editButton({index = button.index, label = monasteryModeLabel()})
+        end
+    end
+end
+
+--a figure placement prompt is shown (anywhere: the figure is not bound to the last placed tile: wagon, flier)
+addHook('figurePromptShown', function(anywhere)
+    monasteryAbbotMode = false
+    monasteryDisplayModeButton(anywhere)
+end)
+--special monasteries: monks and claustral priors are scored separately
+addHook('scoringFollowers', monasteryScoringFollowers)
+--the score of the claustral priors, or nil if followers has none (they score only at the end of the game)
+addHook('priorScore', function(followers, nameOfFeature, xIndex, zIndex)
+    if monasteryHasAbbot(followers, nameOfFeature, xIndex, zIndex) then
+        return monasteryAbbotScore(xIndex, zIndex)
+    end
+end)
+--the scoring markers of a prior show its row and column instead of the cloister's square
+addHook('markScoredFeature', function(followers, nameOfFeature, xIndex, zIndex)
+    if monasteryHasAbbot(followers, nameOfFeature, xIndex, zIndex) then
+        monasteryMarkAbbotTiles(xIndex, zIndex)
+    end
+end)
+--true if figure is a claustral prior (it is not a monk of the cloister)
+addHook('isPrior', monasteryIsAbbot)

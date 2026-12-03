@@ -1,0 +1,560 @@
+--Encapsulate the behavior of the Mage & Witch mini expansion (MnW)
+--A tile with the magic symbol (special feature 'Mage') makes the player place or move one magic figure (the mage or the witch)
+--onto an unfinished road or city. The mage adds 1 point per tile to the scored feature, the witch halves its points (rounded up).
+--The magic figures never share a feature. After modifying a score, a magic figure is set aside.
+
+-- private functions
+local MnWIsValidLocation
+
+local MAGIC_FIGURE_NAMES = {'Mage', 'Witch'}
+local MAGIC_FIGURE_WIDTH = 1.0
+--how far (in tile widths) a magic figure stands from the feature location towards the tile center, so it does not stand on a follower
+local MAGIC_FIGURE_CENTER_OFFSET = 0.15
+
+local magicFigure_GUIDs = {} --[name] = guid
+local magicHomes = {} --[name] = {x, y, z}: the place where a figure that is set aside waits
+local magicLocations = {} --[name] = {tile_guid, position} (feature map position on that tile), nil if set aside
+local magicActionPending = false --the player has to place or move a magic figure before placing a follower
+local magicSnapshot = nil --magicLocations before the current tile was placed, restored if the tile is picked up again
+
+local function MnWSettingKey(name)
+    return 'MnW' .. name
+end
+
+--returns the names of the magic figures in this game
+local function MnWFigureNames()
+    local names = {}
+    for _, name in ipairs(MAGIC_FIGURE_NAMES) do
+        if controlPanelSettings[MnWSettingKey(name)] and magicFigure_GUIDs[name] ~= nil and getObjectFromGUID(magicFigure_GUIDs[name]) ~= nil then
+            table.insert(names, name)
+        end
+    end
+    return names
+end
+
+local function MnWOtherName(name)
+    if name == 'Mage' then return 'Witch' end
+    return 'Mage'
+end
+
+local function MnWNameOfObject(obj)
+    if obj == nil then return nil end
+    for name, guid in pairs(magicFigure_GUIDs) do
+        if obj.getGUID() == guid then return name end
+    end
+    return nil
+end
+
+function MnWIsMagicFigure(obj)
+    return MnWNameOfObject(obj) ~= nil
+end
+
+--returns featureNum, xIndex, zIndex, featureMapPosition of the feature the magic figure is on, or nil if it is set aside
+local function MnWFigureFeature(name)
+    local location = magicLocations[name]
+    if location == nil then return nil end
+    local tile = getObjectFromGUID(location.tile_guid)
+    if tile == nil then return nil end
+    local xIndex, zIndex, _, _ = getFigureTileLocation(tile)
+    if not tileGridOccupied(xIndex, zIndex) or tileGrid[xIndex][zIndex].tile_guid ~= location.tile_guid then return nil end
+    return getFeatureNumAt(xIndex, zIndex, location.position), xIndex, zIndex, location.position
+end
+
+--world position of a feature location, moved a bit towards the tile center
+local function MnWWorldPosition(xIndex, zIndex, featureMapPosition)
+    local x, z = getFeatureLocation(xIndex, zIndex, featureMapPosition)
+    if x == nil or z == nil then x, z = 0, 0 end
+    local distance = math.sqrt(x * x + z * z)
+    if distance > MAGIC_FIGURE_CENTER_OFFSET * 2 then
+        x = x * (1 - MAGIC_FIGURE_CENTER_OFFSET / distance)
+        z = z * (1 - MAGIC_FIGURE_CENTER_OFFSET / distance)
+    else
+        x = x + MAGIC_FIGURE_CENTER_OFFSET
+    end
+    return {x = (x + xIndex) * TILE_SPACING - MIDDLE_OFFSET.x, y = TABLE_SURFACE_Y + 0.3, z = (z + zIndex) * TILE_SPACING - MIDDLE_OFFSET.z}
+end
+
+--moves every magic figure to the place it belongs to: its feature or, if it is set aside, its home
+local function MnWRestorePositions()
+    for _, name in ipairs(MnWFigureNames()) do
+        local obj = getObjectFromGUID(magicFigure_GUIDs[name])
+        local _, xIndex, zIndex, position = MnWFigureFeature(name)
+        local target
+        if xIndex ~= nil then
+            target = MnWWorldPosition(xIndex, zIndex, position)
+        elseif magicHomes[name] ~= nil then
+            target = {x = magicHomes[name][1], y = magicHomes[name][2], z = magicHomes[name][3]}
+        end
+        obj.highlightOff()
+        obj.clearButtons()
+        if target ~= nil then
+            local current = obj.getPosition()
+            obj.setLock(false)
+            if math.abs(current.x - target.x) > 0.05 or math.abs(current.z - target.z) > 0.05 then
+                obj.setRotation({0, 180, 0})
+                obj.setPosition(target)
+            else
+                obj.setRotation({0, obj.getRotation().y, 0})
+            end
+        end
+        Wait.time(function() if obj ~= nil then obj.setLock(true) end end, 1)
+    end
+end
+
+--puts a magic figure on a feature (moves it there and remembers the location)
+local function MnWPutOnFeature(name, xIndex, zIndex, featureMapPosition)
+    magicLocations[name] = {tile_guid = tileGrid[xIndex][zIndex].tile_guid, position = featureMapPosition}
+end
+
+--sets a magic figure aside until the next tile with the magic symbol
+local function MnWSetAside(name, messageKey)
+    if magicLocations[name] == nil then return end
+    magicLocations[name] = nil
+    local obj = getObjectFromGUID(magicFigure_GUIDs[name])
+    if obj ~= nil then
+        allGameMessage({messageKey or "MESSAGE_MAGIC_SET_ASIDE", {'{f1}', obj.getName()}}, obj.getColorTint())
+    end
+end
+
+--Scoring data specific to expansion (the magic figures change the points of roads and cities, so there is no extra category)
+local function MnWInitializeScoreSummary(player)
+end
+
+--takes the enabled magic figures out of the expansion bag and puts them in the neutral area
+function MnWPrepareNeutralItems(offset)
+    magicFigure_GUIDs = {}
+    magicHomes = {}
+    magicLocations = {}
+    magicActionPending = false
+    magicSnapshot = nil
+    for _, name in ipairs(MAGIC_FIGURE_NAMES) do
+        if controlPanelSettings[MnWSettingKey(name)] then
+            local guid = EXPANSION_BAGS['MnW'].contents[MnWSettingKey(name)].guid
+            offset = offset + MAGIC_FIGURE_WIDTH / 2
+            local position = {x = NEUTRAL_ITEMS_LOCATION.x + offset, y = NEUTRAL_ITEMS_LOCATION.y, z = NEUTRAL_ITEMS_LOCATION.z}
+            local bag = getObjectFromGUID(EXPANSION_BAGS['MnW'].guid)
+            local inBag = false
+            if bag ~= nil then
+                for _, item in ipairs(bag.getObjects()) do
+                    if item.guid == guid then inBag = true end
+                end
+            end
+            local obj = nil
+            if inBag then
+                neutralItemsLock = true
+                obj = bag.takeObject({guid = guid, position = position, rotation = {0,180,0}, callback_owner = Global, callback = "neutralItemsUnlock"})
+            else
+                --the figure was already taken out of the bag (for example by hand): use it where it is
+                obj = getObjectFromGUID(guid)
+                if obj ~= nil then
+                    obj.setPosition(position)
+                    obj.setRotation({0,180,0})
+                end
+            end
+            if obj ~= nil then
+                --set the script while the object is still spawning, like prepareNeutralItemHelper does
+                obj.setLuaScript("figureName = '" .. name .. "'")
+                obj.setName(translate(name))
+                obj.use_grid = false
+                obj.use_snap_points = false
+                magicFigure_GUIDs[name] = obj.getGUID()
+                magicHomes[name] = {position.x, position.y, position.z}
+                while neutralItemsLock do
+                    coroutine.yield(0)
+                end
+            else
+                neutralItemsLock = false
+            end
+            offset = offset + MAGIC_FIGURE_WIDTH / 2
+        end
+    end
+    return offset
+end
+
+--true if the tile shows the magic symbol
+local function MnWTileHasMagicSymbol(xIndex, zIndex)
+    local specialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid)).specialFeatures
+    if specialFeatures ~= nil then
+        for _, specialFeature in ipairs(specialFeatures) do
+            if specialFeature[1] == 'Mage' then return true end
+        end
+    end
+    return false
+end
+
+--true if both magic figures are on the same feature
+local function MnWFiguresShareFeature()
+    local mageFeature = MnWFigureFeature('Mage')
+    local witchFeature = MnWFigureFeature('Witch')
+    return mageFeature ~= nil and mageFeature == witchFeature
+end
+
+--true if the magic figure may be put on this feature
+--a figure that is already on the board has to go to another feature, and the mage and the witch never share a feature
+function MnWIsValidLocation(name, featureNum, verbose)
+    local obj = getObjectFromGUID(magicFigure_GUIDs[name])
+    local figureName = translate(name)
+    if obj ~= nil then figureName = obj.getName() end
+    local feature = featureList[featureNum]
+    if feature == nil or (feature.nameOfFeature ~= 'City' and feature.nameOfFeature ~= 'Road') or feature.numOpenings == 0 then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_MAGIC", {'{f1}', figureName}}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if featureNum == MnWFigureFeature(name) then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_MAGIC_SAME_FEATURE", {'{f1}', figureName}}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if controlPanelSettings[MnWSettingKey(MnWOtherName(name))] and featureNum == MnWFigureFeature(MnWOtherName(name)) then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_MAGIC_OTHER_FIGURE"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    return true
+end
+
+--positions on the tile where a figure can stand: the 12 edge positions and the special features with coordinates
+local function MnWTilePositions(xIndex, zIndex)
+    local positions = {}
+    for featureMapPosition=1, 12 do
+        table.insert(positions, featureMapPosition)
+    end
+    local specialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid)).specialFeatures
+    if specialFeatures ~= nil then
+        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+            if specialFeature[3] ~= nil then
+                table.insert(positions, specialFeatureNum + 12)
+            end
+        end
+    end
+    return positions
+end
+
+--returns the legal locations of a magic figure, one per feature: {[featureNum] = {x, z, position}}
+--if yieldOften is true, this is run in a coroutine and yields to keep the frame rate up
+local function MnWLegalLocations(name, yieldOften)
+    local locations = {}
+    local lastFrame = os.clock()
+    for xIndex, tileColumn in pairs(tileGrid) do
+        for zIndex, _ in pairs(tileColumn) do
+            for _, featureMapPosition in ipairs(MnWTilePositions(xIndex, zIndex)) do
+                local featureNum = getFeatureNumAt(xIndex, zIndex, featureMapPosition)
+                if featureNum ~= nil and locations[featureNum] == nil and MnWIsValidLocation(name, featureNum, false) then
+                    locations[featureNum] = {x = xIndex, z = zIndex, position = featureMapPosition}
+                end
+            end
+            if yieldOften and os.clock() - lastFrame > FRAME_TIME then
+                coroutine.yield(0)
+                lastFrame = os.clock()
+            end
+        end
+    end
+    return locations
+end
+
+local function MnWHasLegalLocation(name)
+    for _, _ in pairs(MnWLegalLocations(name, false)) do
+        return true
+    end
+    return false
+end
+
+--Called when the player may place a new tile: forget the state saved for the previous tile
+local function MnWBeginTilePlacement()
+    magicSnapshot = nil
+end
+
+--Called after a tile is placed: decides if a magic figure has to be placed or moved
+--returns true if the player has to do it
+local function MnWCheckTile(xIndex, zIndex)
+    magicActionPending = false
+    if #MnWFigureNames() == 0 then return false end
+    magicSnapshot = table.deep_copy(magicLocations)
+    if MnWTileHasMagicSymbol(xIndex, zIndex) or MnWFiguresShareFeature() then
+        magicActionPending = true
+    end
+    return magicActionPending
+end
+
+--The tile placed this turn was picked up again: put the magic figures back where they were before
+local function MnWTileRemoved()
+    if magicSnapshot ~= nil then
+        magicLocations = table.deep_copy(magicSnapshot)
+        magicSnapshot = nil
+    end
+    magicActionPending = false
+    if #MnWFigureNames() > 0 then
+        MnWRestorePositions()
+    end
+end
+
+--Shows the prompt for placing or moving a magic figure. Returns false if there is nothing to do.
+local function MnWDisplayPlacement()
+    if not magicActionPending then
+        MnWRestorePositions()
+        return false
+    end
+    local names = MnWFigureNames()
+    local anyLegal = false
+    for _, name in ipairs(names) do
+        if MnWHasLegalLocation(name) then anyLegal = true end
+    end
+    local tilePosition = {x=-lastPlacedTileX * TILE_SPACING + MIDDLE_OFFSET.x, y=TABLE_SURFACE_Y, z=lastPlacedTileZ * TILE_SPACING - MIDDLE_OFFSET.z}
+    if anyLegal then
+        if MnWFiguresShareFeature() then
+            gameNotification({"MESSAGE_MAGIC_CONFLICT_PROMPT"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+        else
+            gameNotification({"MESSAGE_MAGIC_PROMPT"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+        end
+        local labelButtonParam = {
+           index = 1, label = translate("BUTTON_LABEL_PROMPT_PLACE_MAGIC_FIGURE"), click_function = 'doNothing',
+           position = {x=0, y=figurePromptHeight(), z=1.8}, width = 0, height=0, font_size = 200, function_owner = nil
+        }
+        createNormalizedArbitraryButton(tilePosition, labelButtonParam, true)
+        for _, name in ipairs(names) do
+            local obj = getObjectFromGUID(magicFigure_GUIDs[name])
+            obj.setLock(false)
+            obj.highlightOn({1,1,1})
+        end
+        return true
+    end
+    --nowhere to place or move a magic figure: one on the board has to be set aside
+    local inPlay = {}
+    for _, name in ipairs(names) do
+        if magicLocations[name] ~= nil then table.insert(inPlay, name) end
+    end
+    if #inPlay == 0 then
+        allGameMessage({"MESSAGE_MAGIC_NO_LOCATION"}, NEUTRAL_COLOR)
+        magicActionPending = false
+        return false
+    end
+    gameNotification({"MESSAGE_MAGIC_SET_ASIDE_PROMPT"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+    for _, name in ipairs(inPlay) do
+        local setAsideButtonParam = {
+           index = 1, label = translate("BUTTON_LABEL_SET_ASIDE"), click_function = 'MnWSetAsideButton',
+           position = {x=0, y=FLOATING_BUTTON_HEIGHT_LOW, z=1.0}, width = 1400, height=600, font_size = 200, function_owner = nil
+        }
+        createNormalizedButton(getObjectFromGUID(magicFigure_GUIDs[name]), setAsideButtonParam, true)
+    end
+    return true
+end
+
+local function MnWFinishAction()
+    magicActionPending = false
+    clearArbitraryButtons(true)
+    MnWRestorePositions()
+    return nextState('next')
+end
+
+function MnWSetAsideButton(object, sPlayer)
+    if checkGameButtonPrivileges(sPlayer) and turnState == 'awaiting magic figure placement' then
+        local name = MnWNameOfObject(object)
+        if name ~= nil then
+            MnWSetAside(name)
+            return MnWFinishAction()
+        end
+    end
+end
+
+--validates a magic figure dropped by the player (called by a timer after the drop)
+function MnWCheckPlacement(params)
+    if params.time ~= lastDroppedTime then return end
+    dropLock = false
+    local obj = getObjectFromGUID(lastDroppedObject_GUID)
+    local name = MnWNameOfObject(obj)
+    if name == nil or not magicActionPending or turnState ~= 'awaiting magic figure placement' then return end
+    if obj.held_by_color ~= nil then
+        allErrorMessage({"MESSAGE_FIGURE_PICKED_UP"}, activePlayers[currentPlayer])
+        return
+    end
+    local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(obj)
+    if not tileGridOccupied(xIndex, zIndex) then
+        allErrorMessage({"MESSAGE_INVALID_LOCATION_MAGIC", {'{f1}', obj.getName()}}, activePlayers[currentPlayer])
+        return
+    end
+    local featureMapPosition = findClosestPosition(xIndex, zIndex, xPosition, zPosition)
+    local featureNum = getFeatureNumAt(xIndex, zIndex, featureMapPosition)
+    if featureNum == nil or not MnWIsValidLocation(name, featureNum, true) then return end
+    MnWPutOnFeature(name, xIndex, zIndex, featureMapPosition)
+    allGameMessage({"MESSAGE_COUNT_PLACED", {'{f1}', obj.getName()}, {'{s2}', translate({featureList[featureNum].nameOfFeature})}}, obj.getColorTint())
+    return MnWFinishAction()
+end
+
+--shows where the picked up magic figure can go
+function MnWShowMarkers(newFigure)
+    local name = MnWNameOfObject(newFigure)
+    if name == nil or not magicActionPending then return end
+    local locationMarkers = {}
+    for _, location in pairs(MnWLegalLocations(name, true)) do
+        if turnState ~= 'awaiting magic figure placement' or newFigure.held_by_color == nil then return end
+        setOrUpdateLocationMarker(locationMarkers, location.x, location.z, location.position, 0)
+    end
+    showLocationMarkers(newFigure, locationMarkers)
+end
+
+--Returns the points of a scored feature changed by the magic figures on it
+--Only changes (and announces) the points if the feature is actually scored now
+local function MnWModifyScore(score, featureNum, nameOfFeature, isScored)
+    if not isScored or (nameOfFeature ~= 'City' and nameOfFeature ~= 'Road') then return score end
+    for _, name in ipairs(MnWFigureNames()) do
+        if MnWFigureFeature(name) == featureNum then
+            local obj = getObjectFromGUID(magicFigure_GUIDs[name])
+            if name == 'Mage' then
+                score = score + featureList[featureNum].numTiles
+                allGameMessage({"MESSAGE_MAGE_SCORE", {'{n1}', featureList[featureNum].numTiles}, {'{s1}', translate({nameOfFeature})}}, obj.getColorTint())
+            end
+        end
+    end
+    --the witch is applied last, so that she also halves the points added by a mage that ended up on the same feature
+    for _, name in ipairs(MnWFigureNames()) do
+        if name == 'Witch' and MnWFigureFeature(name) == featureNum then
+            local obj = getObjectFromGUID(magicFigure_GUIDs[name])
+            score = math.ceil(score / 2)
+            allGameMessage({"MESSAGE_WITCH_SCORE", {'{n1}', score}, {'{s1}', translate({nameOfFeature})}}, obj.getColorTint())
+        end
+    end
+    return score
+end
+
+--after scoring: a magic figure on a completed feature (scored, or turned into a castle) is set aside
+local function MnWPostScoring()
+    local changed = false
+    for _, name in ipairs(MnWFigureNames()) do
+        if magicLocations[name] ~= nil then
+            local featureNum = MnWFigureFeature(name)
+            local feature = nil
+            if featureNum ~= nil then feature = featureList[featureNum] end
+            if feature == nil or feature.numOpenings == 0 or (feature.nameOfFeature ~= 'City' and feature.nameOfFeature ~= 'Road') then
+                MnWSetAside(name)
+                changed = true
+            end
+        end
+    end
+    if changed then MnWRestorePositions() end
+end
+
+--the dragon eats the magic figures on the tile it enters: they are set aside (The Princess & The Dragon)
+local function MnWDragonEats(xIndex, zIndex)
+    local changed = false
+    for _, name in ipairs(MnWFigureNames()) do
+        local _, figureX, figureZ, _ = MnWFigureFeature(name)
+        if figureX == xIndex and figureZ == zIndex then
+            MnWSetAside(name, "MESSAGE_DRAGON_MAGIC_FIGURE_EAT_MESSAGE")
+            changed = true
+        end
+    end
+    if changed then MnWRestorePositions() end
+end
+
+--AI: rough value of a magic figure on a feature for the AI player
+--the mage is good on features where the AI has the majority, the witch on features where opponents have it
+local function MnWAIFeatureValue(name, featureNum, aiPlayer)
+    if featureNum == nil or featureList[featureNum] == nil or activeFigures[featureNum] == nil then return 0 end
+    local feature = featureList[featureNum]
+    local weights = {}
+    local topWeight = 0
+    for _, follower in ipairs(activeFigures[featureNum].followers) do
+        local owner = follower.getVar('owner')
+        local weight = 1
+        if follower.getVar('figureName') == 'Big Follower' then weight = 2 end
+        if follower.getVar('figureName') == 'Mayor' then weight = 0 end
+        weights[owner] = (weights[owner] or 0) + weight
+        if weights[owner] > topWeight then topWeight = weights[owner] end
+    end
+    if topWeight == 0 then return 0 end
+    local amount
+    if name == 'Mage' then
+        amount = feature.numTiles
+    else
+        local points = feature.numTiles
+        if feature.nameOfFeature == 'City' then points = points * 2 end
+        amount = -points / 2
+    end
+    local value = 0
+    for owner, weight in pairs(weights) do
+        if weight >= topWeight then
+            if owner == aiPlayer then
+                value = value + amount
+            else
+                value = value - amount / 2
+            end
+        end
+    end
+    return value
+end
+
+--AI: places or moves the magic figure that helps the AI player most (or sets one aside if nothing else is possible)
+function MnWAIPlace()
+    if not magicActionPending then
+        MnWRestorePositions()
+        return nextState('next')
+    end
+    getActiveFigures()
+    local aiPlayer = activePlayers[currentPlayer]
+    local bestName, bestLocation, bestValue = nil, nil, nil
+    for _, name in ipairs(MnWFigureNames()) do
+        local currentValue = MnWAIFeatureValue(name, MnWFigureFeature(name), aiPlayer)
+        for featureNum, location in pairs(MnWLegalLocations(name, false)) do
+            local value = MnWAIFeatureValue(name, featureNum, aiPlayer) - currentValue
+            if bestValue == nil or value > bestValue then
+                bestName, bestLocation, bestValue = name, location, value
+            end
+        end
+    end
+    if bestName ~= nil then
+        local obj = getObjectFromGUID(magicFigure_GUIDs[bestName])
+        MnWPutOnFeature(bestName, bestLocation.x, bestLocation.z, bestLocation.position)
+        local featureNum = getFeatureNumAt(bestLocation.x, bestLocation.z, bestLocation.position)
+        allGameMessage({"MESSAGE_COUNT_PLACED", {'{f1}', obj.getName()}, {'{s2}', translate({featureList[featureNum].nameOfFeature})}}, obj.getColorTint())
+        return MnWFinishAction()
+    end
+    --nowhere to go: set aside the figure that is worth the least to the AI
+    local worstName, worstValue = nil, nil
+    for _, name in ipairs(MnWFigureNames()) do
+        if magicLocations[name] ~= nil then
+            local value = MnWAIFeatureValue(name, MnWFigureFeature(name), aiPlayer)
+            if worstValue == nil or value < worstValue then
+                worstName, worstValue = name, value
+            end
+        end
+    end
+    if worstName ~= nil then
+        MnWSetAside(worstName)
+    else
+        allGameMessage({"MESSAGE_MAGIC_NO_LOCATION"}, NEUTRAL_COLOR)
+    end
+    return MnWFinishAction()
+end
+
+addHook('loadData', function(saved_data)
+    magicFigure_GUIDs = saved_data.magicFigure_GUIDs or {}
+    magicHomes = saved_data.magicHomes or {}
+    magicLocations = saved_data.magicLocations or {}
+    magicActionPending = saved_data.magicActionPending or false
+    magicSnapshot = saved_data.magicSnapshot
+end)
+addHook('saveData', function(saved_data)
+    saved_data.magicFigure_GUIDs = magicFigure_GUIDs
+    saved_data.magicHomes = magicHomes
+    saved_data.magicLocations = magicLocations
+    saved_data.magicActionPending = magicActionPending
+    saved_data.magicSnapshot = magicSnapshot
+end)
+addHook('initializeScoreSummary', MnWInitializeScoreSummary)
+addHook('beginTilePlacement', MnWBeginTilePlacement)
+addHook('tileRemoved', MnWTileRemoved)
+--the mage and the witch change the points of the roads and cities they are on
+addHook('modifyFeatureScore', MnWModifyScore)
+addHook('afterScoring', MnWPostScoring)
+addHook('dragonMoved', MnWDragonEats)
+
+onState('check added tile feature - mage and witch', function()
+    if MnWCheckTile(lastPlacedTileX, lastPlacedTileZ) then
+        return nextState('has magic action')
+    end
+    return nextState('next')
+end)
+
+onState('awaiting magic figure placement', function()
+    if not MnWDisplayPlacement() then
+        return nextState('next')
+    end
+end)

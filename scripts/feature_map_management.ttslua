@@ -2,8 +2,16 @@
 --This new system is intended to replace the old method of using recusion to traverse the tiles, which should save time when the AI is making decisions
 --recursion is still needed when removing tiles, but this should be a rare event
 
+-- private functions
+local shiftPlayArea
+
+--takes back a tile added with addTile(..., temp=true) (the AI tries placements that way)
+function removeTentativeTile(xIndex, zIndex)
+    tileGrid[xIndex][zIndex] = nil
+end
+
 function addTile(xIndex, zIndex, tile, rotation, temp, auto)
-    --note: if this function is called with temp=true, you must separately clear tileGrid[xIndex][zIndex] to nil once you are finished
+    --note: if this function is called with temp=true, you must take the tile back with removeTentativeTile once you are finished
     local tileData = getTileDataForTile(tile)
     if tileGrid[xIndex] == nil then tileGrid[xIndex] = {} end
     tileGrid[xIndex][zIndex] = {}
@@ -12,8 +20,6 @@ function addTile(xIndex, zIndex, tile, rotation, temp, auto)
     tileGrid[xIndex][zIndex].featureMap = {}
     if temp then --do not modify the original data. If anything is modified, make a copy of it before modifying
         tempLinkedFeatures = {['City-Field'] = {}, ['Road Intersection'] = {}}
-        tempValidTileLocations = {}
-        tempTileConnectionOdds = {}
         tempFeatureIndex = featureIndex
         tempFeatureList = {}
         tempJoinedFeature = {}
@@ -55,9 +61,7 @@ function addTile(xIndex, zIndex, tile, rotation, temp, auto)
                 zIndex = zIndex - 1
             end
         end
-        if tile.getGUID() == finalTile_GUID then
-            finalTile_GUID = nil
-        end
+        tileSupplyTilePlaced(tile)
 
         lastPlacedTileX = xIndex
         lastPlacedTileZ = zIndex
@@ -401,29 +405,8 @@ function addTile(xIndex, zIndex, tile, rotation, temp, auto)
         end
     end
 
-    --If validTileLocations is nil, then either AI is disabled or in a bad state. Either way,
-    --all AI data will be recalculated at the beginning of the next AI player's turn
-    if validTileLocations ~= nil then
-        AITileAdded(xIndex, zIndex, tile, rotation, temp)
-        local targetTileConnectionOdds
-        if temp then
-            targetTileConnectionOdds = tempTileConnectionOdds
-        else
-            targetTileConnectionOdds = tileConnectionOdds
-        end
-        for openingCoord, _ in pairs(invalidatedFeatureCoordinates) do
-            if openingCoord ~= xIndex .. "-" .. zIndex then
-                local coord = string.split(openingCoord, "-")
-                local x = tonumber(coord[1])
-                local z = tonumber(coord[2])
-
-                targetTileConnectionOdds[openingCoord] = AICalculateLocationOdds(openingCoord, x, z, xIndex, zIndex, temp)
-            end
-        end
-    end
-    if not temp then
-        tileInPlay = true
-    end
+    --the openings whose features changed (invalidatedFeatureCoordinates) let the AI update what it knows
+    runHooks('tileAdded', xIndex, zIndex, tile, rotation, temp, invalidatedFeatureCoordinates)
 end
 
 function removeTile(xIndex, zIndex, removedTile)
@@ -626,27 +609,7 @@ function removeTile(xIndex, zIndex, removedTile)
             end
         end
     end
-    --If validTileLocations is nil, then either AI is disabled or in a bad state. Either way,
-    --all AI data will be recalculated at the beginning of the next AI player's turn
-    if validTileLocations ~= nil then
-        AITileRemoved(xIndex, zIndex, removedTile)
-    end
-
-    --We don't know if there is still a tile in play. Set to nil to force a recheck
-    tileInPlay = nil
-end
-
---Wrapper method to add a hack for ferry titles
-function getLinkedQuadrants(tile)
-    if tile ~= nil then
-        if tile.guid ~= nil then
-            local ferry = ferryGetLinkedQuadrants(tile.guid)
-            if ferry ~= nil then
-                return ferry
-            end
-        end
-    end
-    return getTileDataForTile(tile).linkedQuadrants
+    runHooks('tileRemovedFromBoard', xIndex, zIndex, removedTile)
 end
 
 --Get the feature at the specified position
@@ -728,17 +691,6 @@ function shiftPlayArea(delta_x, delta_z)
             end
         end
         for x=start, last, -delta_x do
-            for openingCoord, _ in pairs(validTileLocations) do
-                local coord = string.split(openingCoord, "-")
-                local oldX = tonumber(coord[1])
-                local oldZ = tonumber(coord[2])
-                if (oldX == x) then
-                    validTileLocations[oldX + delta_x .. "-" .. oldZ] = validTileLocations[oldX .. "-" .. oldZ]
-                    validTileLocations[oldX .. "-" .. oldZ] = nil
-                    tileConnectionOdds[oldX + delta_x .. "-" .. oldZ] = tileConnectionOdds[oldX .. "-" .. oldZ]
-                    tileConnectionOdds[oldX .. "-" .. oldZ] = nil
-                end
-            end
             for _, feature in pairs(featureList) do
                 for openingCoord, _ in pairs(feature.openingCoords) do
                     local coord = string.split(openingCoord, "-")
@@ -769,17 +721,6 @@ function shiftPlayArea(delta_x, delta_z)
             end
         end
         for z=start, last, -delta_z do
-            for openingCoord, _ in pairs(validTileLocations) do
-                local coord = string.split(openingCoord, "-")
-                local oldX = tonumber(coord[1])
-                local oldZ = tonumber(coord[2])
-                if (oldZ == z) then
-                    validTileLocations[oldX .. "-" .. oldZ + delta_z] = validTileLocations[oldX .. "-" .. oldZ]
-                    validTileLocations[oldX .. "-" .. oldZ] = nil
-                    tileConnectionOdds[oldX .. "-" .. oldZ + delta_z] = tileConnectionOdds[oldX .. "-" .. oldZ]
-                    tileConnectionOdds[oldX .. "-" .. oldZ] = nil
-                end
-            end
             for _, feature in pairs(featureList) do
                 for openingCoord, _ in pairs(feature.openingCoords) do
                     local coord = string.split(openingCoord, "-")
@@ -793,4 +734,6 @@ function shiftPlayArea(delta_x, delta_z)
             end
         end
     end
+    --the AI moves the openings it knows along
+    runHooks('boardShifted', delta_x, delta_z)
 end

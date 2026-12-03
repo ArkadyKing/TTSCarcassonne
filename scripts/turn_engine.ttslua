@@ -1,0 +1,479 @@
+--The turn engine: the lowest layer of game flow, included before every module that plugs into it.
+--
+--  Hooks:      core code announces events (runHooks/anyHook/foldHooks); expansions and the AI subscribe (addHook).
+--              Core code never names an expansion, so expansions sit above the core, not beside it.
+--  States:     the transitions of every turn phase (stateMachine) and one handler per state, registered by the
+--              module that owns the phase (onState). nextState/gotoState are the only ways to change turnState.
+--  Players:    who acts right now (the current player, or the player of a mini-turn) and who controls a seat.
+
+-- private functions
+local actingPlayerIndex, getCurrentPlayerOwner
+
+----------------------------------------------------------------------------------------------------
+-- Hooks
+----------------------------------------------------------------------------------------------------
+
+local hookHandlers = {}
+
+--subscribes handler to event; handlers run in the order they were added (the include order of global.ttslua)
+function addHook(event, handler)
+    if hookHandlers[event] == nil then hookHandlers[event] = {} end
+    table.insert(hookHandlers[event], handler)
+end
+
+--calls every handler of event
+function runHooks(event, ...)
+    local handlers = hookHandlers[event]
+    if handlers == nil then return end
+    for _, handler in ipairs(handlers) do
+        handler(...)
+    end
+end
+
+--calls the handlers of event until one returns a value other than nil/false, and returns that value
+function anyHook(event, ...)
+    local handlers = hookHandlers[event]
+    if handlers == nil then return nil end
+    for _, handler in ipairs(handlers) do
+        local result = handler(...)
+        if result then return result end
+    end
+    return nil
+end
+
+--passes value through every handler of event (each returns the new value) and returns the result
+function foldHooks(event, value, ...)
+    local handlers = hookHandlers[event]
+    if handlers == nil then return value end
+    for _, handler in ipairs(handlers) do
+        value = handler(value, ...)
+    end
+    return value
+end
+
+----------------------------------------------------------------------------------------------------
+-- States
+--
+-- Each state lists the actions that leave it. A generic 'next' goes to the implied next state.
+-- turnState is saved, so a loaded game resumes in the same state ("save point").
+----------------------------------------------------------------------------------------------------
+
+stateMachine = {
+    ['pre-game'] = {
+        ['next'] = 'begin turn'
+    },
+    ['begin turn'] = {
+        ['next'] = 'reward fairy'
+    },
+    ['reward fairy'] = {
+        ['next'] = 'eliminate oldest flea'
+    },
+    ['eliminate oldest flea'] = {
+        ['next'] = 'awaiting tile placement'
+    },
+    ['awaiting tile placement'] = {
+        ['tile placed'] = 'check added tile features'
+    },
+    ['check added tile features'] = {
+        ['next'] = 'check added tile special figure extension'
+    },
+    ['check added tile special figure extension'] = {
+        ['next'] = 'check added tile feature - hill'
+    },
+    ['check added tile feature - hill'] = {
+        ['next'] = 'check added tile feature - wheel of fortune'
+    },
+    ['check added tile feature - wheel of fortune'] = {
+        ['plague'] = 'check added tile feature - wheel of fortune - plague',
+        ['crown'] = 'check added tile feature - wheel of fortune - crown',
+        ['next'] = 'check added tile feature - volcano'
+    },
+    ['check added tile feature - wheel of fortune - plague'] = {
+        ['next'] = 'check added tile feature - wheel of fortune - crown',
+        ['figures returned'] = 'check added tile feature - wheel of fortune - plague'
+    },
+    ['check added tile feature - wheel of fortune - crown'] = {
+        ['next'] = 'check added tile feature - volcano',
+        ['figures returned'] = 'check added tile feature - volcano'
+    },
+    ['check added tile feature - volcano'] = {
+        ['next'] = 'check added tile feature - princess',
+        ['dragon moved'] = 'check added tile feature - volcano - delay'
+    },
+    ['check added tile feature - volcano - delay'] = {
+        ['next'] = 'check added tile feature - volcano - lock'
+    },
+    ['check added tile feature - volcano - lock'] = {
+        ['next'] = 'check added tile feature - princess'
+    },
+    ['check added tile feature - princess'] = {
+        ['next'] = 'check added tile feature - magic portal'
+    },
+    ['check added tile feature - magic portal'] = {
+        ['next'] = 'check added tile feature - mage and witch'
+    },
+    ['check added tile feature - mage and witch'] = {
+        ['next'] = 'check added tile feature - gold',
+        ['has magic action'] = 'awaiting magic figure placement'
+    },
+    ['awaiting magic figure placement'] = {
+        ['next'] = 'check added tile feature - gold'
+    },
+    ['check added tile feature - gold'] = {
+        ['next'] = 'awaiting figure decision',
+        ['has gold'] = 'place gold on tile'
+    },
+    ['place gold on tile'] = {
+        ['next'] = 'awaiting gold placement'
+    },
+    ['awaiting gold placement'] = {
+        ['next'] = 'awaiting figure decision'
+    },
+    ['awaiting figure decision'] = {
+        ['skip figure'] = 'post figure events',
+        ['retrieve abbot'] = 'retrieve abbot',
+        ['placed figure'] = 'post figure events',
+        ['placed shepherd'] = 'initialize shepherd',
+        ['placed flier'] = 'wait for flier roll',
+        ['placed tower'] = 'prompt tower capture',
+        ['placed phantom'] = 'post phantom events',
+        ['placed fairy'] = 'post figure events',
+        ['seduce knight'] = 'seduce knight'
+    },
+    ['retrieve abbot'] = {
+        ['figures returned'] = 'post figure events'
+    },
+    ['wait for flier roll'] = {
+        ['die rolled'] = 'check flier destination'
+    },
+    ['check flier destination'] = {
+        ['feature available'] = 'awaiting flier decision',
+        ['feature unavailable'] = 'return flier'
+    },
+    ['return flier'] = {
+        ['figures returned'] = 'post figure events'
+    },
+    ['awaiting flier decision'] = {
+        ['placed flier'] = 'post figure events'
+    },
+    ['prompt tower capture'] = {
+        ['skip capture'] = 'post figure events',
+        ['return follower'] = 'tower - return follower',
+        ['capture follower'] = 'tower capture - delay'
+    },
+    ['tower - return follower'] = {
+        ['figures returned'] = 'post figure events'
+    },
+    ['tower capture - delay'] = {
+        ['next'] = 'tower capture - exchange prisoners'
+    },
+    ['tower capture - exchange prisoners'] = {
+        ['next'] = 'post figure events',
+        ['return followers'] = 'tower capture - return exchanged prisoners'
+    },
+    ['tower capture - return exchanged prisoners'] = {
+        ['figures returned'] = 'tower capture - recreate buttons'
+    },
+    ['tower capture - recreate buttons'] = {
+        ['next'] = 'post figure events'
+    },
+    ['seduce knight'] = {
+        ['figures returned'] = 'post phantom events' --per CAR 445, cannot place any figure, including a phantom, after seducing a knight
+    },
+    ['initialize shepherd'] = {
+        ['next'] = 'initialize shepherd - finish'
+    },
+    ['initialize shepherd - finish'] = {
+        ['next'] = 'post figure events'
+    },
+    ['post figure events'] = {
+        ['has lake'] = 'post figure events - place ferry',
+        ['move ferry'] = 'post figure events - move ferry 1',
+        ['next'] = 'post figure events - phantom'
+    },
+    ['post figure events - place ferry'] = {
+        ['move ferry'] = 'post figure events - move ferry 1',
+        ['next'] = 'post figure events - phantom'
+    },
+    ['post figure events - move ferry 1'] = {
+        ['next'] = 'post figure events - move ferry 2'
+    },
+    ['post figure events - move ferry 2'] = {
+        ['next'] = 'post figure events - move ferry 3'
+    },
+    ['post figure events - move ferry 3'] = {
+        ['next'] = 'post figure events - move ferry 4'
+    },
+    ['post figure events - move ferry 4'] = {
+        ['next'] = 'post figure events - phantom'
+    },
+    ['post figure events - phantom'] = {
+        ['has phantom'] = 'awaiting phantom decision',
+        ['has no phantom'] = 'post phantom events'
+    },
+    ['awaiting phantom decision'] = {
+        ['skip figure'] = 'post phantom events',
+        ['placed figure'] = 'post phantom events',
+        ['placed flier'] = 'wait for flier roll - phantom',
+    },
+    ['wait for flier roll - phantom'] = {
+        ['die rolled'] = 'check flier destination - phantom'
+    },
+    ['check flier destination - phantom'] = {
+        ['feature available'] = 'awaiting flier decision - phantom',
+        ['feature unavailable'] = 'return flier - phantom'
+    },
+    ['return flier - phantom'] = {
+        ['figures returned'] = 'post phantom events'
+    },
+    ['awaiting flier decision - phantom'] = {
+        ['placed flier'] = 'post phantom events'
+    },
+    ['post phantom events'] = {
+        ['next'] = 'post figure event - prompt shepherd'
+    },
+    ['post figure event - prompt shepherd'] = {
+        ['next'] = 'check added tile feature - dragon'
+    },
+    ['check added tile feature - dragon'] = {
+        ['has dragon'] = 'post figure event - dragon movement',
+        ['no dragon'] = 'check added tile feature extensions'
+    },
+    ['post figure event - dragon movement'] = {
+        ['next'] = 'check added tile feature extensions',
+        ['figures returned'] = 'post figure event - dragon movement - delay',
+        ['dragon moved'] = 'post figure event - dragon movement - delay'
+    },
+    ['post figure event - dragon movement - delay'] = {
+        ['next'] = 'post figure event - dragon movement - lock'
+    },
+    ['post figure event - dragon movement - lock'] = {
+        ['next'] = 'post figure event - dragon movement'
+    },
+    ['check added tile feature extensions'] = {
+        ['next'] = 'prompt moving from carcassonne'
+    },
+    ['prompt moving from carcassonne'] = {
+        ['next'] = 'score features',
+        ['skip figure'] = 'prompt moving from carcassonne',
+        ['placed figure'] = 'prompt moving from carcassonne'
+    },
+    ['score features'] = {
+        ['next'] = 'score castles',
+        ['figures returned'] = 'score features'
+    },
+    ['score castles'] = {
+        ['next'] = 'post scoring events',
+        ['figures returned'] = 'score castles'
+    },
+    ['post scoring events'] = {
+        ['next'] = 'reward gold'
+    },
+    ['reward gold'] = {
+        ['next'] = 'replace finished wagons'
+    },
+    ['replace finished wagons'] = {
+        ['next'] = 'prompt moving to carcassonne',
+        ['skip figure'] = 'replace finished wagons',
+        ['placed figure'] = 'replace finished wagons'
+    },
+    ['prompt moving to carcassonne'] = {
+        ['not eligible'] = 'check for extra builder turn',
+        ['skip figure'] = 'check for extra builder turn',
+        ['placed figure'] = 'prompt moving count'
+    },
+    ['prompt moving count'] = {
+        ['not eligible'] = 'check for extra builder turn',
+        ['skip figure'] = 'check for extra builder turn',
+        ['placed figure'] = 'check for extra builder turn'
+    },
+    ['check for extra builder turn'] = {
+        ['has builder'] = 'awaiting tile placement',
+        ['no builder'] = 'end turn',
+        ['bazaar'] = 'bazaar auction'
+    },
+    ['bazaar auction'] = { --Bridges, Castles & Bazaars: after the auction, each bought tile is played in a turn of its own (gotoState)
+        ['bazaar over'] = 'check for extra builder turn'
+    },
+    ['end turn'] = {
+        ['next'] = 'begin turn'
+    },
+    ['game over - prompt moving from carcassonne'] = {
+        ['next'] = 'game over - scoring',
+        ['skip figure'] = 'game over - prompt moving from carcassonne',
+        ['placed figure'] = 'game over - prompt moving from carcassonne'
+    },
+    ['game over - scoring'] = {
+        ['next'] = 'game over - scoring',
+        ['figures returned'] = 'game over - scoring',
+        ['finished'] = 'game over - finished'
+    },
+    ['game over - finished'] = {}
+}
+
+local stateHandlers = {}
+local aiStateHandler = nil
+
+--registers the code that runs when the game enters state (one handler per state, by the module that owns the phase)
+function onState(state, handler)
+    stateHandlers[state] = handler
+end
+
+--the AI takes over every state of an AI-controlled player; it falls back to playerStateHandler where it has nothing special to do
+function setAIStateHandler(handler)
+    aiStateHandler = handler
+end
+
+function stateHandler()
+    local control = controlPanelSettings[activePlayers[currentPlayer] .. 'Control']
+    if aiStateHandler ~= nil and control ~= nil and control:sub(1,2) == 'AI' then
+        return aiStateHandler()
+    else
+        return playerStateHandler()
+    end
+end
+
+function playerStateHandler()
+    --debugMessage(1, "stateHandler - " .. turnState)
+    local handler = stateHandlers[turnState]
+    if handler ~= nil then
+        return handler()
+    end
+end
+
+function nextState(action)
+    if action == nil then action = 'next' end
+    if stateMachine[turnState] ~= nil then
+        if stateMachine[turnState][action] ~= nil then
+            turnState = stateMachine[turnState][action]
+            return stateHandler()
+        else
+            allErrorMessage({"MESSAGE_ERROR_NO_ACTION_FOR_STATE", {'{s1}', action}, {'{s2}', turnState}}, activePlayers[currentPlayer])
+        end
+    else
+        allErrorMessage({"MESSAGE_ERROR_NO_STATE", {'{s1}', turnState}}, activePlayers[currentPlayer])
+    end
+end
+
+--jumps to state regardless of the current one (a new turn, a removed tile, the end of the game) and runs it
+function gotoState(state)
+    turnState = state
+    return stateHandler()
+end
+
+function gameIsActive()
+    if turnState == 'pre-game' or turnState == 'game over - prompt moving from carcassonne' or turnState == 'game over - scoring' or turnState == 'game over - finished' then
+        return false
+    else
+        return true
+    end
+end
+
+function progressState()
+    return nextState('next')
+end
+
+--called after loading a game: states that were interrupted half-way are resumed at a safe point
+function progressPartiallyCompleteStates()
+    if turnState == 'score features' then
+        allGameMessage({"MESSAGE_GAME_LOADED_DURING_SCORING"}, player_color_tints[activePlayers[currentPlayer]], activePlayers[currentPlayer])
+        turnState = 'post scoring events'
+    end
+end
+
+----------------------------------------------------------------------------------------------------
+-- Players
+--
+-- A mini-turn hands the action to the other players, one after another, inside the current player's turn
+-- (the plague, wagons, gold, moving the count, the dragon). Only this section knows currentMiniTurn.
+----------------------------------------------------------------------------------------------------
+
+--the index (in activePlayers) of the player of the mini-turn, nil when there is none
+local currentMiniTurn = nil
+
+--the player at index (in activePlayers) takes the turn: the next player, or a player of the bazaar round
+function passTurnTo(index)
+    currentPlayer = index
+end
+
+--the index (in activePlayers) of the player who acts right now
+function actingPlayerIndex()
+    if currentMiniTurn ~= nil then return currentMiniTurn end
+    return currentPlayer
+end
+
+--the color of the player who acts right now
+function actingPlayer()
+    return activePlayers[actingPlayerIndex()]
+end
+
+function isMiniTurn()
+    return currentMiniTurn ~= nil
+end
+
+--starts a mini-turn with the player at index (defaults to the current player)
+function miniTurnBegin(index)
+    currentMiniTurn = index or currentPlayer
+end
+
+--hands the mini-turn to the next player around the table
+function miniTurnAdvance()
+    currentMiniTurn = currentMiniTurn + 1
+    if currentMiniTurn > #activePlayers then currentMiniTurn = 1 end
+end
+
+function miniTurnEnd()
+    currentMiniTurn = nil
+end
+
+--goes around the table once, starting with the current player:
+--  while miniTurnNextPlayer() do ... end
+--returns false (and ends the mini-turn) after the last player. A loop that stops to wait for a player
+--resumes with the same player when it is entered again.
+function miniTurnNextPlayer()
+    if currentMiniTurn == nil then
+        currentMiniTurn = currentPlayer
+        return true
+    end
+    miniTurnAdvance()
+    if currentMiniTurn == currentPlayer then
+        currentMiniTurn = nil
+        return false
+    end
+    return true
+end
+
+addHook('loadData', function(saved_data) currentMiniTurn = saved_data.currentMiniTurn end)
+addHook('saveData', function(toSave) toSave.currentMiniTurn = currentMiniTurn end)
+
+--if the acting player is a hotseat player, return the owner
+function getCurrentPlayerOwner()
+    if currentPlayer == nil then return nil end
+    return controlPanelSettings[actingPlayer() .. 'Control']
+end
+
+--gets the owner of this seat or hotseat
+function getPlayerOwner(player)
+    if player == nil then return nil end
+    if controlPanelSettings[player .. 'Control'] ~= nil then
+        return controlPanelSettings[player .. 'Control']
+    end
+    return player
+end
+
+--gets the name of the person/AI controlling this color
+function getPlayerOwnerName(color)
+    local owner = getPlayerOwner(color)
+    if owner:sub(1,2) == 'AI' then
+        return owner
+    elseif Player[owner].steam_name == nil then
+        return "no one"
+    else
+        return Player[owner].steam_name
+    end
+end
+
+--true if player (a seat color) may act right now: the acting player, or the person controlling that hotseat
+function isActingPlayer(player)
+    return player == actingPlayer() or player == getCurrentPlayerOwner()
+end

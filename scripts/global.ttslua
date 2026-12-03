@@ -73,8 +73,14 @@ CONTROL_PANEL_GUID = '45460c'
 BUTTON_ANCHOR_GUID = '92d643'
 SOUNDBOARD_GUID = '9c8d01'
 EXPANSION_TABLE_GUID = 'f01594'
-BASE_STARTING_TILE_GUID = 'c107f0'
-BASE_TILE_STACK_GUID = '16d9db'
+--Carcassonne II: starting tile and tile stack lie on the table
+BASE_STARTING_TILE_GUID = '271f4f'
+BASE_TILE_STACK_GUID = '76f623'
+--Carcassonne (1st edition, "Old tiles"): starting tile and tile stack are in a bag (EXPANSION_BAGS['CI'])
+OLD_BASE_STARTING_TILE_GUID = 'c107f0'
+--the six cloister tiles of each base edition (replaced by the monastery mini expansions)
+BASE_CLOISTER_TILE_GUIDS = {'31e98d', '599f76', '7f90ad', '9d84c8', 'a15795', 'efe038'}
+OLD_BASE_CLOISTER_TILE_GUIDS = {'96aef6', '9e1969', 'a4fc14', 'a8721b', 'e66ce5', 'e6b112'}
 
 CURRENT_PLAYER_MARKER = "➡ " -- symbol(s) that should be printed on the scoreboard before the current player
 
@@ -120,6 +126,7 @@ EXPANSION_BAGS = {
     ['PnD'] = {guid = '564958', contents = {
         ['PnDTiles'] = {guid = '89bb59'},
         ['PnDDragon'] = {guid = 'e191ec'},
+        ['PnDEasternDragon'] = {guid = '56b0e1'},
         ['PnDFairy'] = {guid = '46278a'}
     }},
     ['Tower'] = {guid = 'd59a8b', contents = {
@@ -198,10 +205,20 @@ EXPANSION_BAGS = {
         ['WoFWheel'] = {guid = 'ef0143'},
         ['WoFPig'] = {guid = '97e9dc'}
     }},
+    ['CI'] = {guid = '74ae97', contents = {
+        ['CITiles'] = {guid = '16d9db'},
+        ['CIStartingTile'] = {guid = OLD_BASE_STARTING_TILE_GUID}
+    }},
     ['River'] = {guid = '51fd29', contents = {
         ['RiverSpringTile'] = {guid = 'bec44f'},
         ['RiverLakeTile'] = {guid = 'f85830'},
         ['RiverBodyTiles'] = {guid = 'd5e587'},
+    }},
+    --The River (Carcassonne II ver.)
+    ['RiverCII'] = {guid = '5ecb07', contents = {
+        ['RiverSpringTile'] = {guid = 'fa109f'},
+        ['RiverLakeTile'] = {guid = '2b4b8c'},
+        ['RiverBodyTiles'] = {guid = '5c7cc4'},
     }},
     ['RiverII'] = {guid = '5a29f0', contents = {
         ['RiverForkTile'] = {guid = '5a8213'},
@@ -221,6 +238,24 @@ EXPANSION_BAGS = {
             [2] = {guid = 'b083ca'},
         }}
     }},
+    --Monastery replacements for the six cloister tiles of the base game
+    ['MiG'] = {guid = '061b29', contents = {
+        ['MiGTiles'] = {guid = '1bc398'}
+    }},
+    ['MiNB'] = {guid = '6fc0a3', contents = {
+        ['MiNBTiles'] = {guid = '76fe4f'}
+    }},
+    ['JB'] = {guid = '7f0728', contents = {
+        ['JBTiles'] = {guid = 'e43287'}
+    }},
+    ['RFC'] = {guid = '95dd68', contents = {
+        ['RFCTiles'] = {guid = '3006e1'}
+    }},
+    --The Labyrinth: one tile per base game edition
+    ['Labyrinth'] = {guid = 'cc7a6e', contents = {
+        ['LabyrinthTile'] = {guid = 'a6373b'},
+        ['LabyrinthOldTile'] = {guid = 'a49994'}
+    }},
     --Mini Expansions
     ['Flier'] = {guid = 'a50c26', contents = {
         ['FlierTiles'] = {guid = 'f006d5'},
@@ -235,7 +270,9 @@ EXPANSION_BAGS = {
         ['GoldminesGold'] = {guid = 'd013b9'}
     }},
     ['MnW'] = {guid = '6d63e1', contents = {
-        ['MnWTiles'] = {guid = 'a6165e'}
+        ['MnWTiles'] = {guid = 'a6165e'},
+        ['MnWMage'] = {guid = '5b2d15'},
+        ['MnWWitch'] = {guid = '9c6f62'}
     }},
     ['Robbers'] = {guid = 'b367f2', contents = {
         ['RobbersTiles'] = {guid = 'e7f85f'}
@@ -245,6 +282,9 @@ EXPANSION_BAGS = {
         ['GamesQuarterlyTiles'] = {guid = '235648'},
         ['RiverSpringTile'] = {guid = '873113'},
         ['RiverBodyTiles'] = {guid = '2d5d36'}
+    }},
+    ['Darmstadt'] = {guid = '852a02', contents = {
+        ['DarmstadtTiles'] = {guid = '50bf81'}
     }},
     ['RussianPromo'] = {guid = 'bdeb95', contents = {
         ['RussianPromoTiles'] = {guid = 'd47ccc'}
@@ -291,7 +331,6 @@ scoring = false
 
 followersScored = {}
 featureMarkers = {}
-scoringRewards = {}
 
 scoreSummary = {}
 activePlayers = {}
@@ -301,19 +340,10 @@ lastPlacedPlayerTiles = {}
 
 --the following is partial state data (for when a state doesn't completely finish)
 turnState = "pre-game"
-currentMiniTurn = nil --used when the player order must be iterated within someone's turn
 
-buriedTile = nil
-carcassonneFigures = nil
 earnedPointsThisTile = {}
 removedFigures = {}
 wofPigPosition = 1
-
-tileStack_GUID = BASE_TILE_STACK_GUID
-tileInPlay = true
-
---keep track of these tiles to control the order that the AI places them
-finalTile_GUID = nil
 
 --debugLogTabIndex = -1
 --gameLogTabIndex = -1
@@ -400,10 +430,11 @@ controlPanelSettings = {
     ['StartingTileWindRoses'] = false,
 --pg 2
     --Base + Major expansions
-    ['BaseTiles'] = true,
+    ['BaseTiles'] = true, --Carcassonne II tiles
+    ['BaseOldTiles'] = false, --Carcassonne (1st edition) tiles; also selects the 1st edition starting tile and river
     ['BaseFollower'] = true,
     ['BaseNumFollowers'] = 7,
-    ['CIIAbbot'] = false,
+    ['CIIAbbot'] = true,
     ['InCTiles'] = false,
     ['InCBigFollower'] = false,
     ['InCInns'] = false,
@@ -459,10 +490,19 @@ controlPanelSettings = {
     ['GoldminesTiles'] = false,
     ['GoldminesGold'] = false,
     ['MnWTiles'] = false,
+    ['MnWMage'] = false,
+    ['MnWWitch'] = false,
     ['RobbersTiles'] = false,
 --pg 5
     --Micro expansions
     ['GamesQuarterlyTiles'] = false,
+    --monastery replacements (mutually exclusive); Japanese Buildings are on by default for the Japanese release
+    ['MiGTiles'] = false,
+    ['MiNBTiles'] = false,
+    ['JBTiles'] = true,
+    ['RFCTiles'] = false,
+    ['LabyrinthTiles'] = false,
+    ['DarmstadtTiles'] = false,
     ['Phantoms'] = false,
     ['SpielPromoTiles'] = false,
     ['RussianPromoTiles'] = false,
@@ -475,18 +515,51 @@ controlPanelSettings = {
     ['BaseNerfSmallCity'] = false,
     ['TowerNerfTowers'] = false,
     ['RiverMixAll'] = false,
+    ['RiverMixFork'] = false,
+    ['RiverForkFirst'] = false,
+    ['RiverAllowUTurns'] = false,
+    ['RiverNoMeeples'] = false,
     ['RIIDisablePigherd'] = false,
     ['CoCNoCount'] = false,
+    ['MonasteryMixTypes'] = false,
+    --Carcassonne II wagon: it may cross a field to a feature on its own or a neighbouring tile (off: 1st edition rules)
+    ['AnMWagonCrossesFields'] = true,
 }
 
+--data
 #include !\TTSCarcassonne\tile_data\tile_data
 
 #include !\TTSCarcassonne\scripts\localization
 
+--generic utilities
+#include !\TTSCarcassonne\scripts\helper_functions
+
+#include !\TTSCarcassonne\scripts\json
+
+--the turn engine: hooks, states, players (everything below plugs into it)
+#include !\TTSCarcassonne\scripts\turn_engine
+
+--the board: tile supply, tile geometry and placement rules, feature map, location markers
+#include !\TTSCarcassonne\scripts\tile_supply
+
+#include !\TTSCarcassonne\scripts\board
+
+#include !\TTSCarcassonne\scripts\tile_traversal
+
+#include !\TTSCarcassonne\scripts\feature_map_management
+
+#include !\TTSCarcassonne\scripts\location_markers
+
+--the core rules: statistics, scoring, figures, the phases of a turn
 #include !\TTSCarcassonne\scripts\stats
 
 #include !\TTSCarcassonne\scripts\setup_helpers
 
+#include !\TTSCarcassonne\scripts\game_logic
+
+#include !\TTSCarcassonne\scripts\state_machine
+
+--expansions: each registers its phases and hooks; an expansion may only use the expansions listed before it
 #include !\TTSCarcassonne\scripts\expansion_rivers
 
 #include !\TTSCarcassonne\scripts\expansion_inns_cathedrals
@@ -496,6 +569,10 @@ controlPanelSettings = {
 #include !\TTSCarcassonne\scripts\expansion_abbey_mayor
 
 #include !\TTSCarcassonne\scripts\expansion_count_king_robber
+
+#include !\TTSCarcassonne\scripts\expansion_monasteries
+
+#include !\TTSCarcassonne\scripts\expansion_bcb
 
 #include !\TTSCarcassonne\scripts\expansion_princess_dragon
 
@@ -509,28 +586,20 @@ controlPanelSettings = {
 
 #include !\TTSCarcassonne\scripts\expansion_goldmines
 
-#include !\TTSCarcassonne\scripts\expansion_bcb
+#include !\TTSCarcassonne\scripts\expansion_mage_witch
+--The School (teacher)
+#include !\TTSCarcassonne\scripts\expansion_school
 
-#include !\TTSCarcassonne\scripts\state_machine
+--the AI player
+#include !\TTSCarcassonne\scripts\ai
 
+--entry points: game setup, the checks and hints for the pieces players move, TTS events
 #include !\TTSCarcassonne\scripts\setup_game
-
-#include !\TTSCarcassonne\scripts\tts_events
-
-#include !\TTSCarcassonne\scripts\hint_markers
 
 #include !\TTSCarcassonne\scripts\move_validation
 
-#include !\TTSCarcassonne\scripts\feature_map_management
+#include !\TTSCarcassonne\scripts\hint_markers
 
-#include !\TTSCarcassonne\scripts\tile_traversal
-
-#include !\TTSCarcassonne\scripts\ai
+#include !\TTSCarcassonne\scripts\tts_events
 
 #include !\TTSCarcassonne\scripts\debug
-
-#include !\TTSCarcassonne\scripts\helper_functions
-
-#include !\TTSCarcassonne\scripts\json
-
-#include !\TTSCarcassonne\scripts\game_logic

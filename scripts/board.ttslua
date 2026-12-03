@@ -1,0 +1,381 @@
+--The board: where tiles lie and the geometry of tiles and figures on them.
+--  tileGrid[x][z] = {tile_guid, rotation, featureMap}; the center tile is at MIDDLE_X_OFFSET, MIDDLE_Z_OFFSET.
+--  The tile placed last (lastPlacedTileX/Z) is read everywhere; only addTile and this module change it.
+--  Expansions change the tile data (tileData hook), how roads connect (linkedQuadrants) and where a figure stands
+--  (figureTilePosition, figureFeatureMapPosition), and forbid tile placements (tilePlacementForbidden).
+
+--height of the figure passed to getFigureTileLocation last
+local lastFigureTileLocationY = nil
+
+--the height of the figure the last getFigureTileLocation call was for (to tell a figure on a bridge from one under it)
+function lastFigureTileLocationHeight()
+    return lastFigureTileLocationY
+end
+
+--no tile was placed yet in this turn
+function clearLastPlacedTile()
+    lastPlacedTileX = nil
+    lastPlacedTileZ = nil
+end
+
+--runs change (which rebuilds tiles with removeTile/addTile) without changing the tile placed this turn
+function keepingLastPlacedTile(change)
+    local savedX, savedZ = lastPlacedTileX, lastPlacedTileZ
+    change()
+    lastPlacedTileX, lastPlacedTileZ = savedX, savedZ
+end
+
+--the linked road sides of tile (an expansion may link them otherwise, e.g. a ferry on a lake)
+function getLinkedQuadrants(tile)
+    if tile ~= nil and tile.guid ~= nil then
+        local linked = anyHook('linkedQuadrants', tile.guid)
+        if linked then
+            return linked
+        end
+    end
+    return getTileDataForTile(tile).linkedQuadrants
+end
+
+--tileConnectsToSide
+-- params:
+--  obj: tile 1
+--  int: rotation 1 (rotation of the tile)
+--  int: which side of the first tile is being checked
+--  obj: tile 2
+--  int: rotation 2
+-- returns:
+--  bool: true if they match
+function tileConnectsToSide(t1, r1, n1, t2, r2)
+    local t1Data = getTileDataForTile(t1)
+    local t2Data = getTileDataForTile(t2)
+    s1 = t1Data.sides[(3 + n1 - r1) % 4 + 1]
+    s2 = t2Data.sides[(3 + n1 - r2 + TILE_180_ROTATION) % 4 + 1]
+    --debugMessage(2, "s1(" .. (3 + n1 - r1) % 4 + 1 .. "): " .. s1 .. " s2(" .. (3 + n1 - r2 + TILE_180_ROTATION) % 4 + 1 .. "): " .. s2)
+    if s1 == 'Abbey' or s2 == 'Abbey' then return true end
+
+    local splits1 = string.split(s1, "/")
+    if #splits1 == 1 then
+        if s1 == s2 then return true else return false end
+    else
+        local splits2 = string.split(s2, "/")
+        if #splits2 == 1 then return false end
+        if splits1[1] == splits2[2] and splits1[2] == splits2[1] then return true else return false end
+    end
+end
+
+--tileGridOccupied
+-- params:
+--  int: x grid index
+--  int: z grid index
+-- returns:
+--  bool: true if occupied
+function tileGridOccupied(x, z)
+    if tileGrid[x] == nil or tileGrid[x][z] == nil then return false else return true end
+end
+
+--How a figure placed at this position should be rotated
+function getPositionYawRotation(position, figureYRotation)
+    if position < 5 then return (position - 1 + TILE_STANDARD_ROTATION) * 90
+    elseif position < 13 then return (math.floor((position - 5) / 2) + TILE_STANDARD_ROTATION) * 90
+    else return figureYRotation + (TILE_STANDARD_ROTATION * 90) end
+end
+
+
+
+--returns the x and z index of the tile that the figure is on, as well as the relative x and z position within that tile's area
+function getFigureTileLocation(figure)
+    local xIndex = math.floor((figure.getPosition().x + MIDDLE_OFFSET.x + TILE_SPACING / 2) / TILE_SPACING)
+    local zIndex = math.floor((figure.getPosition().z + MIDDLE_OFFSET.z + TILE_SPACING / 2) / TILE_SPACING)
+    local xPosition = (figure.getPosition().x + MIDDLE_OFFSET.x) / TILE_SPACING
+    local zPosition = (figure.getPosition().z + MIDDLE_OFFSET.z) / TILE_SPACING
+    xPosition = xPosition - xIndex
+    zPosition = zPosition - zIndex
+    --height of the figure, used by findClosestPosition/findClosestTilePosition (called right after this) to tell
+    --a figure standing on a bridge from one under it (Bridges, Castles & Bazaars)
+    lastFigureTileLocationY = figure.getPosition().y
+    return xIndex, zIndex, xPosition, zPosition
+end
+
+--wrapper for findClosestPosition, which rotates given coordinates to be aligned with a tile before getting the closestPosition
+function findClosestTilePosition(xIndex, zIndex, xPosition, zPosition)
+    --debugMessage(3, "finding closest feature for object at x:" .. xPosition .. " z:" .. zPosition .. " for rotation:" .. rotation)
+    local tileRotation = tileGrid[xIndex][zIndex].rotation
+    local rotatedXPosition, rotatedZPosition = rotateCoordinates(xPosition, zPosition, ((tileRotation + TILE_STANDARD_ROTATION - 1) % 4) + 1)
+
+    --a figure may stand on something that covers the tile's features (a bridge)
+    local coveringPosition = anyHook('figureTilePosition', tileGrid[xIndex][zIndex].tile_guid, rotatedXPosition, rotatedZPosition)
+    if coveringPosition then return coveringPosition end
+
+    local position = 1
+    local closestPosition = 1
+    local closestDistance = 999 --presumably every position should be closer than this
+
+    local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
+    for a = 0, 1 do -- a==0 is for quadrants, a==1 is for octants
+        for side = 1, 4 do
+            for j = 0, a do -- should do 1 loop for quadrants, 2 loops for octants
+                if tileData.ignoredFeatures == nil or not table.contains(tileData.ignoredFeatures, position) then
+                    local x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, 5 - side)
+                    local distance = (rotatedXPosition - x) * (rotatedXPosition - x) + (rotatedZPosition - z) * (rotatedZPosition - z)
+                    --debugMessage(3, "compare to position " .. position .. ": x: " .. x .. " z: " .. z .. " distance: " .. distance)
+                    if distance < closestDistance then
+                        closestPosition = position
+                        closestDistance = distance
+                    end
+                end
+                position = position + 1
+            end
+        end
+    end
+    local specialFeatures = tileData.specialFeatures
+    if specialFeatures ~= nil then
+        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+            if specialFeature[3] ~= nil then
+                local specialFeatureLocationX, specialFeatureLocationZ = rotateCoordinates(specialFeature[3][1], specialFeature[3][2], (TILE_STANDARD_ROTATION - 1 - tileGrid[xIndex][zIndex].rotation) % 4 + 1)
+                local distance = (xPosition - specialFeatureLocationX) * (xPosition - specialFeatureLocationX) + (zPosition - specialFeatureLocationZ) * (zPosition - specialFeatureLocationZ)
+                if distance < closestDistance then
+                    closestPosition = specialFeatureNum+12
+                    closestDistance = distance
+                end
+            end
+        end
+    end
+    return closestPosition
+end
+
+--findClosestPosition
+-- params:
+--  int: xIndex
+--  int: zIndex
+--  float: xPosition - scaler value of a tile width (-0.5 to 0.5))
+--  float: zPosition - scaler value of a tile height (-0.5 to 0.5))
+-- returns:
+--  int: 1-4 for quadrants, 5-12 for octants, 13.. for additional features
+function findClosestPosition(xIndex, zIndex, xPosition, zPosition)
+    --debugMessage(3, "finding closest feature for object at x:" .. xPosition .. " z:" .. zPosition .. " for rotation:" .. rotation)
+
+    --a figure may stand on something that covers the tile's features (a bridge)
+    local coveringPosition = anyHook('figureFeatureMapPosition', xIndex, zIndex, xPosition, zPosition)
+    if coveringPosition then return coveringPosition end
+
+    local position = 1
+    local closestPosition = 1
+    local closestDistance = 999 --presumably every position should be closer than this
+
+    local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
+    for a = 0, 1 do -- a==0 is for quadrants, a==1 is for octants
+        for side = 1, 4 do
+            for j = 0, a do -- should do 1 loop for quadrants, 2 loops for octants
+                if tileData.ignoredFeatures == nil or not table.contains(tileData.ignoredFeatures, position) then
+                    local x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, 5 - side)
+                    local distance = (xPosition - x) * (xPosition - x) + (zPosition - z) * (zPosition - z)
+                    --debugMessage(3, "compare to position " .. position .. ": x: " .. x .. " z: " .. z .. " distance: " .. distance)
+                    if distance < closestDistance then
+                        closestPosition = position
+                        closestDistance = distance
+                    end
+                end
+                position = position + 1
+            end
+        end
+    end
+    local specialFeatures = tileData.specialFeatures
+    if specialFeatures ~= nil then
+        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+            if specialFeature[3] ~= nil then
+                local specialFeatureLocationX, specialFeatureLocationZ = rotateCoordinates(specialFeature[3][1], specialFeature[3][2], (TILE_STANDARD_ROTATION - 1 - tileGrid[xIndex][zIndex].rotation) % 4 + 1)
+                local distance = (xPosition - specialFeatureLocationX) * (xPosition - specialFeatureLocationX) + (zPosition - specialFeatureLocationZ) * (zPosition - specialFeatureLocationZ)
+                if distance < closestDistance then
+                    closestPosition = specialFeatureNum+12
+                    closestDistance = distance
+                end
+            end
+        end
+    end
+    return closestPosition
+end
+
+function getTileFeatureLocation(feature, tile, rotation)
+    local x, z
+    if feature < 13 then
+        local a, side, j
+        if feature < 5 then
+            side = feature
+            a = 0
+            j = 0
+        else
+            side = math.floor((feature - 3) / 2)
+            a = 1
+            j = (feature - 3) % 2
+        end
+        x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, ((8 + TILE_STANDARD_ROTATION - side - rotation) % 4) + 1)
+    else
+        local tileData = getTileDataForTile(tile)
+        local specialFeatures = tileData.specialFeatures
+        x, z = rotateCoordinates(specialFeatures[feature - 12][3][1], specialFeatures[feature - 12][3][2], (TILE_STANDARD_ROTATION - 1 - rotation) % 4 + 1)
+    end
+    return x, z
+end
+
+function getFeatureLocation(xIndex, zIndex, feature)
+    local x, z
+    if feature < 13 then
+        local a, side, j
+        if feature < 5 then
+            side = feature
+            a = 0
+            j = 0
+        else
+            side = math.floor((feature - 3) / 2)
+            a = 1
+            j = (feature - 3) % 2
+        end
+        x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, ((8 - side) % 4) + 1)
+    else
+        local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
+        local specialFeatures = tileData.specialFeatures
+        if specialFeatures ~= nil and specialFeatures[feature - 12][3] ~= nil then
+            specialFeature = specialFeatures[feature - 12]
+            x, z = rotateCoordinates(specialFeature[3][1], specialFeature[3][2], (TILE_STANDARD_ROTATION - 1 - tileGrid[xIndex][zIndex].rotation) % 4 + 1)
+        end
+    end
+    return x, z
+end
+
+--getTileFeatureName
+--
+-- Gets the name of the feature on the tile at the specified position
+--
+-- params:
+--  obj: tile
+--  position: 1-12, 13-...
+-- returns:
+--  string: name
+function getTileFeatureName(tile, position)
+    local tileData = getTileDataForTile(tile)
+    local nameOfFeature
+    if position < 5 then
+        nameOfFeature = tileData.sides[position]
+    elseif position < 13 then
+        local splitSides = string.split(tileData.sides[math.floor((position - 3) / 2)], "/")
+        if #splitSides == 1 then
+            nameOfFeature = splitSides[1]
+            if nameOfFeature == 'Road' or nameOfFeature == 'River' then nameOfFeature = 'Field' end
+        else
+            if position % 2 == 1 then
+                nameOfFeature = splitSides[1]
+            else
+                nameOfFeature = splitSides[2]
+            end
+        end
+    else
+        local specialFeatures = tileData.specialFeatures
+        if specialFeatures[position - 12] ~= nil then
+            nameOfFeature = specialFeatures[position - 12][1]
+        else
+            nameOfFeature = "ERROR: Feature at position " .. position .. " doesn't exist"
+        end
+    end
+    return nameOfFeature
+end
+
+--true once a tile lies on the board (the first tile of a game without a starting tile may go anywhere)
+function isTileInPlay()
+    for _, tileColumn in pairs(tileGrid) do
+        if next(tileColumn) ~= nil then return true end
+    end
+    return false
+end
+
+--can tile be placed at (xIndex, zIndex) with tileRotation? Explains why not if verbose
+function isValidTileLocation(tile, tileRotation, xIndex, zIndex, verbose)
+    local tileData = getTileDataForTile(tile)
+    if tileGridOccupied(xIndex, zIndex) then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_TILE_LOCATION_TAKEN"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if not (not isTileInPlay() or
+    tileGridOccupied(xIndex + 1, zIndex) or tileGridOccupied(xIndex - 1, zIndex) or
+    tileGridOccupied(xIndex, zIndex + 1) or tileGridOccupied(xIndex, zIndex - 1)) then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_TILE_NOT_ADJACENT"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if not (xIndex >= MIN_X and xIndex <= MAX_X and zIndex >= MIN_Z and zIndex <= MAX_Z) then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_TILE_OUT_OF_BOUNDS"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if not ((not tileGridOccupied(xIndex + 1, zIndex) or tileConnectsToSide(tile, tileRotation, 4, getObjectFromGUID(tileGrid[xIndex + 1][zIndex].tile_guid), tileGrid[xIndex + 1][zIndex].rotation)) and
+    (not tileGridOccupied(xIndex - 1, zIndex) or tileConnectsToSide(tile, tileRotation, 2, getObjectFromGUID(tileGrid[xIndex - 1][zIndex].tile_guid), tileGrid[xIndex - 1][zIndex].rotation)) and
+    (not tileGridOccupied(xIndex, zIndex + 1) or tileConnectsToSide(tile, tileRotation, 3, getObjectFromGUID(tileGrid[xIndex][zIndex + 1].tile_guid), tileGrid[xIndex][zIndex + 1].rotation)) and
+    (not tileGridOccupied(xIndex, zIndex - 1) or tileConnectsToSide(tile, tileRotation, 1, getObjectFromGUID(tileGrid[xIndex][zIndex - 1].tile_guid), tileGrid[xIndex][zIndex - 1].rotation))) then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_TILE_FEATURES_DONT_MATCH"}, activePlayers[currentPlayer]) end
+        return false
+    end
+
+    if tileData.sides[1] == 'Abbey' and
+    ((not tileGridOccupied(xIndex + 1, zIndex)) or (not tileGridOccupied(xIndex - 1, zIndex)) or (not tileGridOccupied(xIndex, zIndex + 1)) or (not tileGridOccupied(xIndex, zIndex - 1))) then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_ABBEY"}, activePlayers[currentPlayer]) end
+        return false
+    end
+    if controlPanelSettings['CultTiles'] then
+        local challengerTile = nil
+        local challengedTile = nil
+        local specialFeatures = tileData.specialFeatures
+        if specialFeatures ~= nil then
+            for _, feature in ipairs(specialFeatures) do
+                if feature[1] == 'Cloister' or feature[1] == 'Shrine' then challengerTile = feature[1] end
+                if feature[1] == 'Abbey' then challengerTile = 'Cloister' end
+            end
+        end
+        if challengerTile ~= nil then
+            if challengerTile == 'Cloister' then
+                challengedTile = 'Shrine'
+            else
+                challengedTile = 'Cloister'
+            end
+            local numChallenger = 1
+            local numChallenged = 0
+            for x=-1, 1 do
+                for z=-1, 1 do
+                    if not (x == 0 and z == 0) and tileGridOccupied(xIndex + x, zIndex + z) then
+                        local specialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex + x][zIndex + z].tile_guid)).specialFeatures
+                        if specialFeatures ~= nil then
+                            for _, feature in ipairs(specialFeatures) do
+                                local adjacentFeature = feature[1]
+                                if adjacentFeature == 'Abbey' then adjacentFeature = 'Cloister' end
+                                if adjacentFeature == challengedTile then
+                                    numChallenged = numChallenged + 1
+                                    for nested_x=-1, 1 do
+                                        for nested_z=-1, 1 do
+                                            if not (nested_x == 0 and nested_z == 0) and tileGridOccupied(xIndex + x + nested_x, zIndex + z + nested_z) then
+                                                local nestedSpecialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex + x + nested_x][zIndex + z + nested_z].tile_guid)).specialFeatures
+                                                if nestedSpecialFeatures ~= nil then
+                                                    for _, nestedFeature in ipairs(nestedSpecialFeatures) do
+                                                        local nestedAdjacentFeature = nestedFeature[1]
+                                                        if nestedAdjacentFeature == 'Abbey' then nestedAdjacentFeature = 'Cloister' end
+                                                        if nestedAdjacentFeature == challengerTile then
+                                                            numChallenger = numChallenger + 1
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if numChallenged > 1 or numChallenger > 1 then
+                if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_SHRINE_CLOISTER"}, activePlayers[currentPlayer]) end
+                return false
+            end
+        end
+    end
+    --expansion rules for the tile (the river)
+    if anyHook('tilePlacementForbidden', tile, tileData, tileRotation, xIndex, zIndex, verbose) then
+        return false
+    end
+    return true
+end

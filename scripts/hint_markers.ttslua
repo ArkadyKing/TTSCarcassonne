@@ -1,7 +1,9 @@
 --these functions are typically used when a player picks up an object to be placed. They will create
 --a temporary object wherever a legal move can be made, which will be deleted when the object is released.
 
-FIGURE_MARKER_ALPHA = 150/255
+-- private functions
+local showFigureMarkers, showFromCoCFeatureMarkers, showTileMarkers, showToCoCFeatureMarkers, showTowerMarkers
+
 TILE_MARKER_COLOR = {r=49/255, g=179/255, b=43/255, a=75/255}
 
 function showHintMarkers()
@@ -14,16 +16,15 @@ function showHintMarkers()
     else
         local pickedUpObjectfigureName = pickedUpObject.getVar('figureName')
         if (table.contains(FOLLOWER_TYPES, pickedUpObjectfigureName) or table.contains(SPECIAL_FIGURE_TYPES, pickedUpObjectfigureName) or pickedUpObjectfigureName == 'Tower') and
-            ((currentMiniTurn ~= nil and pickedUpObject.getVar('owner') == activePlayers[currentMiniTurn]) or
-            (currentMiniTurn == nil and pickedUpObject.getVar('owner') == activePlayers[currentPlayer])) then
+            pickedUpObject.getVar('owner') == actingPlayer() then
             if turnState == 'awaiting figure decision' then
                 if pickedUpObjectfigureName == 'Tower' then
-                    towerShowMarkers(pickedUpObject)
+                    showTowerMarkers(pickedUpObject)
                 else
                     showFigureMarkers(pickedUpObject)
                 end
             elseif pickedUpObjectfigureName == 'Wagon' and turnState == 'replace finished wagons' then
-                local locationMarkers = AnMShowWagonFeatureMarkers(pickedUpObject, activePlayers[currentMiniTurn])
+                local locationMarkers = AnMShowWagonFeatureMarkers(pickedUpObject, actingPlayer())
                 if locationMarkers ~= nil then
                     showLocationMarkers(pickedUpObject, locationMarkers)
                 end
@@ -40,6 +41,8 @@ function showHintMarkers()
             PnDFairyShowHighlights(pickedUpObject)
         elseif pickedUpObjectfigureName == 'Count' and turnState == 'prompt moving count' then
             showToCoCFeatureMarkers(pickedUpObject)
+        elseif MnWIsMagicFigure(pickedUpObject) and turnState == 'awaiting magic figure placement' then
+            MnWShowMarkers(pickedUpObject)
         end
     end
     return 1
@@ -154,8 +157,9 @@ function showFigureMarkers(newFigure)
             local xIndex, zIndex, _, _ = getFigureTileLocation(obj)
             if tileGridOccupied(xIndex, zIndex) then
                 local positionsToVisit = {}
-                if specialFeatures ~= nil then
-                    for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+                local tileSpecialFeatures = getTileDataForTile(obj).specialFeatures
+                if tileSpecialFeatures ~= nil then
+                    for specialFeatureNum, specialFeature in pairs(tileSpecialFeatures) do
                         if string.sub(specialFeature[1],1,6) == 'Crown-' then
                             table.insert(positionsToVisit, specialFeatureNum+12)
                         end
@@ -190,8 +194,10 @@ function showFigureMarkers(newFigure)
         for x, tileColumn in pairs(tileGrid) do
             for z, tileLocation in pairs(tileColumn) do
                 local positionsToVisit = {}
-                if specialFeatures ~= nil then
-                    for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+                --the special features (cloisters, gardens, ...) of this tile, not of the tile just placed
+                local tileSpecialFeatures = getTileDataForTile(getObjectFromGUID(tileLocation.tile_guid)).specialFeatures
+                if tileSpecialFeatures ~= nil then
+                    for specialFeatureNum, specialFeature in pairs(tileSpecialFeatures) do
                         if specialFeature[3] ~= nil then
                             table.insert(positionsToVisit, specialFeatureNum+12)
                         end
@@ -249,7 +255,7 @@ function showToCoCFeatureMarkers(newFigure)
         for _, featureMapPosition in ipairs(positionsToVisit) do
             local featureNum = getFeatureNumAt(xIndex, zIndex, featureMapPosition)
             if featureNum ~= nil then
-                if isValidCoCLocation(newFigure, featureNum, false) then
+                if CoCIsValidMoveToCity(newFigure, featureNum, false) then
                     setOrUpdateLocationMarker(locationMarkers, xIndex, zIndex, featureMapPosition, 0)
                 end
             end
@@ -288,7 +294,7 @@ function showFromCoCFeatureMarkers(newFigure)
         for _, featureMapPosition in ipairs(positionsToVisit) do
             local featureNum = getFeatureNumAt(xIndex, zIndex, featureMapPosition)
             if featureNum ~= nil and featuresToMark[featureNum] ~= nil then
-                if isValidLocationFromCoC(newFigure, featureNum, false) then
+                if CoCIsValidMoveFromCity(newFigure, featureNum, false) then
                     setOrUpdateLocationMarker(locationMarkers, xIndex, zIndex, featureMapPosition, 0)
                     featuresToMark[featureNum] = nil
                 end
@@ -307,7 +313,7 @@ function showFromCoCFeatureMarkers(newFigure)
                             local featureMapPosition = specialFeatureNum+12
                             local featureNum = getFeatureNumAt(neighborX, neighborZ, featureMapPosition)
                             if featureNum ~= nil and featuresToMark[featureNum] ~= nil then
-                                if isValidLocationFromCoC(newFigure, featureNum, false) then
+                                if CoCIsValidMoveFromCity(newFigure, featureNum, false) then
                                     setOrUpdateLocationMarker(locationMarkers, neighborX, neighborZ, featureMapPosition, 0)
                                     featuresToMark[featureNum] = nil
                                 end
@@ -340,7 +346,7 @@ function showFromCoCFeatureMarkers(newFigure)
                 for _, featureMapPosition in ipairs(positionsToVisit) do
                     local featureNum = getFeatureNumAt(xIndex, zIndex, featureMapPosition)
                     if featureNum ~= nil and featuresToMark[featureNum] ~= nil then
-                        if isValidLocationFromCoC(newFigure, featureNum, false) then
+                        if CoCIsValidMoveFromCity(newFigure, featureNum, false) then
                             setOrUpdateLocationMarker(locationMarkers, xIndex, zIndex, featureMapPosition, 0)
                             featuresToMark[featureNum] = nil
                         end
@@ -362,96 +368,66 @@ function showFromCoCFeatureMarkers(newFigure)
     return 1
 end
 
-function showLocationMarkers(newFigure, locationMarkers)
-    local hasFigureLocation = false
-    for xIndex, tileColumn in pairs(locationMarkers) do
-        for zIndex, tileLocation in pairs(tileColumn) do
-            for featureMapPosition, numTowers in pairs(tileLocation) do
-                local x = nil
-                local z = nil
-                if newFigure.getVar('figureName') ~= 'Barn' then
-                    x, z = getFeatureLocation(xIndex, zIndex, featureMapPosition)
-                else --put the marker on the corner instead of the feature position
-                    if featureMapPosition % 2 == 1 then --pick one arbitrary position (assuming both were valid), then get the corner closest to it
-                        local side = math.floor((featureMapPosition - 3) / 2)
-                        x, z = rotateCoordinates(-0.5, 0.5, ((8 - side) % 4) + 1)
+--shows where a tower piece can be placed (an open tower foundation) and which towers it would raise
+function showTowerMarkers(newFigure)
+    getActiveFigures()
+    local locationMarkers = {}
+    locationMarkers[lastPlacedTileX] = {}
+    locationMarkers[lastPlacedTileX][lastPlacedTileZ] = {}
+    local featuresToMark = table.shallow_copy(featureList)
+    local positionsToVisit = {}
+
+    lastFrameTime = os.clock()
+    allGameMessage(({"MESSAGE_HINTS_TOWER_CALCULATING"}), NEUTRAL_COLOR)
+
+    for x, tileColumn in pairs(tileGrid) do
+        for z, tileLocation in pairs(tileColumn) do
+            local positionsToVisit = {}
+            local tileData = getTileDataForTile(getObjectFromGUID(tileLocation.tile_guid))
+            local specialFeatures = tileData.specialFeatures
+            if specialFeatures ~= nil then
+                for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+                    if specialFeature[1] == 'Tower Foundation' then
+                        table.insert(positionsToVisit, specialFeatureNum+12)
                     end
                 end
-                if x ~= nil and z ~= nil then
-                    local tileHeight = TILE_THICKNESS
+            end
 
-                    local specialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid)).specialFeatures
-                    if specialFeatures ~= nil then
-                        for _, specialFeature in ipairs(specialFeatures) do
-                            if specialFeature[1] == "Hill" then
-                                tileHeight = TILE_THICKNESS * 2
-                            end
-                        end
-                    end
+            --since only specialFeatures are used, and since special feature positions are treated the same in the
+            --context of both featureMapPositions and tilePositions, they can be used interchangably here
+            for _, featureMapPosition in ipairs(positionsToVisit) do
+                local featureNum = getFeatureNumAt(x, z, featureMapPosition)
 
-                    local pitchRotation = 0
-                    local featureNum = getFeatureNumAt(xIndex, zIndex, featureMapPosition)
-                    if featureNum ~= nil then
-                        local nameOfFeature = featureList[featureNum].nameOfFeature
-
-                        if table.contains(MEEPLE_TYPES, newFigure.getVar('figureName')) and nameOfFeature == 'Field' then
-                            --meeple types should lay down in fields
-                            pitchRotation = 90
-                        end
+                if featureNum ~= nil and featuresToMark[featureNum] ~= nil then
+                    if isValidFigureLocation(newFigure, x, z, featureMapPosition, featureNum, false) then
+                        setOrUpdateLocationMarker(locationMarkers, x, z, featureMapPosition, 0)
+                        featuresToMark[featureNum] = nil
                     end
-                    local markerY = TABLE_SURFACE_Y + tileHeight + numTowers * TOWER_HEIGHT
-                    --a figure on a bridge stands on top of it, in the middle of the tile (Bridges, Castles & Bazaars)
-                    local bridgeHeight = BCnBBridgeMarkerHeight(xIndex, zIndex, featureMapPosition)
-                    if bridgeHeight ~= nil and newFigure.getVar('figureName') ~= 'Barn' then
-                        x, z = 0, 0
-                        markerY = bridgeHeight
-                    end
-                    local params = {}
-                    params.type = "Custom_model"
-                    params.position = {(x * TILE_SPACING) + (xIndex * TILE_SPACING) - MIDDLE_OFFSET.x, markerY, (z * TILE_SPACING) + (zIndex * TILE_SPACING) - MIDDLE_OFFSET.z}
-                    params.scale = newFigure.getScale()
-                    local yawRotation = getPositionYawRotation(featureMapPosition, 180)
-                    if newFigure.getVar('figureName') ~= 'Barn' then
-                        yawRotation = BCnBFigureYaw(xIndex, zIndex, featureMapPosition, yawRotation)
-                    end
-                    params.rotation = {pitchRotation, yawRotation, 0}
-                    params.callback_owner = Global
-                    params.callback = "identifyFeature"
-                    params.sound = false
-                    local newObject = spawnObject(params)
-                    table.insert(featureMarkers, newObject)
-                    newObject.setCustomObject(newFigure.getCustomObject())
-                    local figureColor = newFigure.getColorTint()
-                    newObject.setColorTint({r=figureColor.r, g=figureColor.g, b=figureColor.b, a=FIGURE_MARKER_ALPHA})
-                    hasFigureLocation = true
+                end
+                if os.clock() - lastFrameTime > FRAME_TIME then
+                    lastFrameTime = lastFrameTime + FRAME_TIME
+                    coroutine.yield(0)
+                end
+                --if the turnState already changed or the figure is no longer being held by the time all of the positions have been calculated, don't show the hints
+                if turnState ~= 'awaiting figure decision' or newFigure.held_by_color == nil then
+                    return 1
                 end
             end
         end
     end
-    --Need to wait one frame after calling setCustomObject in order to turn off the BoxCollider.
-    wait(0)
-    for _, featureMarker in ipairs(featureMarkers) do
-        if featureMarker.getComponent("BoxCollider") ~= nil then
-            featureMarker.getComponent("BoxCollider").set("enabled", false)
-        end
-        if featureMarker.getComponent("MeshCollider") ~= nil then
-            featureMarker.getComponent("MeshCollider").set("enabled", false)
-        end
-    end
-    if not hasFigureLocation then
-        allGameMessage(({"MESSAGE_HINTS_NO_FIGURE_LOCATION"}), NEUTRAL_COLOR)
-    end
-end
 
-function setOrUpdateLocationMarker(locationMarkers, xIndex, zIndex, featureMapPosition, numTowersAdded)
-    if locationMarkers[xIndex] == nil then
-        locationMarkers[xIndex] = {}
+    for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
+        if obj.getVar('figureName') == 'Tower' then
+            local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(obj)
+            if locationMarkers[xIndex] ~= nil and locationMarkers[xIndex][zIndex] ~= nil then
+                local closestFeatureMapPosition = findClosestPosition(xIndex, zIndex, xPosition, zPosition)
+                if locationMarkers[xIndex][zIndex][closestFeatureMapPosition] ~= nil then
+                    setOrUpdateLocationMarker(locationMarkers, xIndex, zIndex, closestFeatureMapPosition, 1)
+                end
+            end
+        end
     end
-    if locationMarkers[xIndex][zIndex] == nil then
-        locationMarkers[xIndex][zIndex] = {}
-    end
-    if locationMarkers[xIndex][zIndex][featureMapPosition] == nil then
-        locationMarkers[xIndex][zIndex][featureMapPosition] = 0
-    end
-    locationMarkers[xIndex][zIndex][featureMapPosition] = locationMarkers[xIndex][zIndex][featureMapPosition] + numTowersAdded
+
+    showLocationMarkers(newFigure, locationMarkers)
+    return 1
 end

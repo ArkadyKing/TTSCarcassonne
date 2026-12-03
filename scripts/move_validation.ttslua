@@ -1,5 +1,32 @@
 --these functions check if the move being made is valid. They are also used by hint_markers to show legal moves
 
+-- private functions
+local placeDroppedFigure
+
+--where each figure was picked up, so a figure dropped where it may not stand can be put back
+local figurePickups = {}
+
+function rememberFigurePickup(obj)
+    figurePickups[obj.getGUID()] = {position = obj.getPosition(), rotation = obj.getRotation()}
+end
+
+--puts a figure that was dropped where it may not stand back where it was picked up,
+--so it takes no part in scoring or other rules
+function rejectFigure(obj)
+    local pickup = figurePickups[obj.getGUID()]
+    if pickup == nil then return end
+    obj.setRotation(pickup.rotation)
+    obj.setPositionSmooth(pickup.position, false, true)
+end
+
+--a figure dropped on the board when it may not be placed (wrong time or not the player's) is put back
+function rejectFigureOnBoard(obj)
+    local xIndex, zIndex = getFigureTileLocation(obj)
+    if tileGridOccupied(xIndex, zIndex) then
+        rejectFigure(obj)
+    end
+end
+
 function checkFigurePlacement(params)
     if params.time ~= lastDroppedTime then return end
     dropLock = false
@@ -11,13 +38,20 @@ function checkFigurePlacement(params)
     if newFigure == nil then return end --makes sure object still exists
 
     if newFigure.held_by_color ~= nil then
-        allErrorMessage({"MESSAGE_FIGURE_PICKED_UP"}, activePlayers[currentMiniTurn])
+        allErrorMessage({"MESSAGE_FIGURE_PICKED_UP"}, actingPlayer())
         return
     end
 
+    --placeDroppedFigure returns false if the figure may not stand where it was dropped
+    if placeDroppedFigure(newFigure) == false then
+        rejectFigure(newFigure)
+    end
+end
+
+placeDroppedFigure = function(newFigure)
     if turnState == 'awaiting phantom decision' and newFigure.getVar('figureName') ~= 'Phantom' then
         allErrorMessage({"Error: You are only allowed to place the phantom at this time."}, activePlayers[currentPlayer])
-        return
+        return false
     end
 
     local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(newFigure)
@@ -31,19 +65,26 @@ function checkFigurePlacement(params)
     local featureNum = getFeatureNumAt(xIndex, zIndex, closestFeatureMapPosition)
     if featureNum == nil then
         allErrorMessage({"MESSAGE_INVALID_LOCATION_MIDDLE"}, activePlayers[currentPlayer])
-        return
+        return false
     end
     local nameOfFeature = featureList[featureNum].nameOfFeature
 
     if turnState == 'awaiting figure decision' or turnState == 'awaiting phantom decision' then
         if lastPlacedTileX == nil or lastPlacedTileZ == nil then
             allErrorMessage({"MESSAGE_FIGURE_PLACED_BEFORE_TILE"}, activePlayers[currentPlayer])
-            return
+            return false
         end
         if newFigure.getVar('figureName') == 'Fairy' then
+            --dropped on the fairy spot of one of the player's castles: the fairy joins the castle followers (Bridges, Castles & Bazaars)
+            local castle, _, spot = BCnBFairyCastle(newFigure)
+            if castle ~= nil and castle.owner == activePlayers[currentPlayer] then
+                BCnBPutFairyOnCastleSpot(newFigure, castle, spot)
+                return nextState('placed fairy')
+            end
             local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
             for _, follower in ipairs(objs) do
-                if follower.getVar('owner') == activePlayers[currentPlayer] and table.contains(FOLLOWER_TYPES, follower.getVar('figureName')) then
+                --a follower in a castle is not on a tile: the fairy only joins it on the castle's fairy spot (above)
+                if follower.getVar('owner') == activePlayers[currentPlayer] and table.contains(FOLLOWER_TYPES, follower.getVar('figureName')) and not anyHook('isOffBoardFigure', follower) then
                     local followerXIndex, followerZIndex, _, _ = getFigureTileLocation(follower)
                     if xIndex == followerXIndex and
                      zIndex == followerZIndex then
@@ -55,12 +96,12 @@ function checkFigurePlacement(params)
                 end
             end
             allErrorMessage({"MESSAGE_INVALID_LOCATION_FAIRY"}, activePlayers[currentPlayer])
-            return
+            return false
         end
 
         getActiveFigures()
 
-        if not isValidFigureLocation(newFigure, xIndex, zIndex, closestFeatureMapPosition, featureNum, true) then return end
+        if not isValidFigureLocation(newFigure, xIndex, zIndex, closestFeatureMapPosition, featureNum, true) then return false end
 
         if string.sub(nameOfFeature,1,6) == 'Flier-' then
             flierCheckPlacement(newFigure, xIndex, zIndex, nameOfFeature)
@@ -95,7 +136,7 @@ function checkFigurePlacement(params)
                                     for _, object in ipairs(objs) do
                                         if table.contains(FOLLOWER_TYPES, object.getVar('figureName')) then
                                             local objectXIndex, objectZIndex, xPosition, zPosition = getFigureTileLocation(object)
-                                            if objectXIndex == xIndex + x and objectZIndex == zIndex + z then
+                                            if objectXIndex == xIndex + x and objectZIndex == zIndex + z and not anyHook('isPrior', object, 'Cloister', objectXIndex, objectZIndex) then
                                                 local nestedClosestFeatureMapPosition = findClosestPosition(xIndex + x, zIndex + z, xPosition, zPosition)
                                                 if nestedClosestFeatureMapPosition == specialFeatureNum + 12 then
                                                     allGameMessage({"MESSAGE_SHRINE_CHALLENGED", {'{c1}', object.getDescription()}, {'{f1}', object.getName()}, {'{s2}', translate({feature[1]})}}, player_color_tints[object.getVar('owner')])
@@ -114,20 +155,20 @@ function checkFigurePlacement(params)
             AnMSetNewBarn(newFigure)
         end
     elseif turnState == 'replace finished wagons' then
-        if currentMiniTurn == nil then return end
-        if not AnMCheckReplaceFinishedWagons(newFigure, featureNum, activePlayers[currentMiniTurn]) then
-            return
+        if not isMiniTurn() then return end
+        if not AnMCheckReplaceFinishedWagons(newFigure, featureNum, actingPlayer()) then
+            return false
         end
     elseif turnState == 'awaiting flier decision' or turnState == 'awaiting flier decision - phantom' then
         if not flierIsLastDroppedObject() then
             allErrorMessage({"MESSAGE_FLIER_WRONG_FIGURE"}, activePlayers[currentPlayer])
-            return
+            return false
         end
         if not flierIsValidFlierLocationOffset(xIndex, zIndex) then
             allErrorMessage({"MESSAGE_INVALID_LOCATION_FLIER_WRONG_TILE"}, activePlayers[currentPlayer])
-            return
+            return false
         end
-        if not flierisValidLocation(newFigure, featureNum, true) then return end
+        if not flierisValidLocation(newFigure, featureNum, true) then return false end
         if table.contains(CLOISTER_FEATURES, nameOfFeature) then
             local challengerTile, challengedTile
             if nameOfFeature == 'Cloister' or nameOfFeature == 'Abbey' then
@@ -150,7 +191,7 @@ function checkFigurePlacement(params)
                                     for _, object in ipairs(objs) do
                                         if table.contains(FOLLOWER_TYPES, object.getVar('figureName')) then
                                             local objectXIndex, objectZIndex, xPosition, zPosition = getFigureTileLocation(object)
-                                            if objectXIndex == xIndex + x and objectZIndex == zIndex + z then
+                                            if objectXIndex == xIndex + x and objectZIndex == zIndex + z and not anyHook('isPrior', object, 'Cloister', objectXIndex, objectZIndex) then
                                                 local nestedClosestTilePosition = findClosestTilePosition(xIndex + x, zIndex + z, xPosition, zPosition)
                                                 if nestedClosestTilePosition == specialFeatureNum + 12 then
                                                     allGameMessage({"MESSAGE_SHRINE_CHALLENGED", {'{c1}', object.getDescription()}, {'{f1}', object.getName()}, {'{s2}', translate({feature[1]})}}, player_color_tints[object.getVar('owner')])
@@ -166,18 +207,10 @@ function checkFigurePlacement(params)
             end
         end
     elseif turnState == 'prompt moving to carcassonne' then
-        if not isValidCoCLocation(newFigure, featureNum, true) then return end
+        if not CoCIsValidMoveToCity(newFigure, featureNum, true) then return false end
     elseif turnState == 'prompt moving from carcassonne' or turnState == 'game over - prompt moving from carcassonne' then
-        if not isValidLocationFromCoC(newFigure, featureNum, true) then return end
-        carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] = nil
-        newFigure.highlightOff()
-        for follower_guid, quarter in pairs(carcassonneFigures[activePlayers[currentMiniTurn]]) do
-            getObjectFromGUID(follower_guid).highlightOff()
-            getObjectFromGUID(follower_guid).setLock(true)
-        end
-        if turnState == 'prompt moving from carcassonne' then
-            currentMiniTurn = currentMiniTurn + 1
-        end
+        if not CoCIsValidMoveFromCity(newFigure, featureNum, true) then return false end
+        CoCFigureMovedFromCity(newFigure)
     end
 
     if AUTOLOCK then
@@ -196,18 +229,29 @@ function checkFigurePlacement(params)
         yawRotation = newFigure.getRotation().y
     else
         yawRotation = getPositionYawRotation(closestFeatureMapPosition, newFigure.getRotation().y)
-        yawRotation = BCnBFigureYaw(xIndex, zIndex, closestFeatureMapPosition, yawRotation)
+        yawRotation = foldHooks('figureYaw', yawRotation, xIndex, zIndex, closestFeatureMapPosition)
     end
 
+    local rollRotation = 0
     if table.contains(MEEPLE_TYPES, newFigure.getVar('figureName')) and nameOfFeature == 'Field' then
         --lay the Follower down
         pitchRotation = 90
     else
         --align with the tile
         pitchRotation = 0
+        if monasteryPlacesAbbot(newFigure, nameOfFeature, xIndex, zIndex, featureNum) then
+            --the claustral prior of a monastery mini expansion lies on its side
+            rollRotation = 90
+        end
     end
 
-    newFigure.setRotation({pitchRotation, yawRotation, 0})
+    if rollRotation ~= 0 then
+        --the pivot is at the bottom of the figure, so lift it by half its width to keep it on top of the tile
+        local position = newFigure.getPosition()
+        position.y = position.y + newFigure.getBoundsNormalized().size.x / 2
+        newFigure.setPosition(position)
+    end
+    newFigure.setRotation({pitchRotation, yawRotation, rollRotation})
 
     clearArbitraryButtons() --TODO: is this needed? I took this from the wagon portion
     if newFigure.getVar('figureName') == 'Shepherd' then
@@ -217,7 +261,7 @@ function checkFigurePlacement(params)
         return nextState('placed flier')
     else
         if turnState == 'awaiting figure decision' and (xIndex ~= lastPlacedTileX or zIndex ~= lastPlacedTileZ) then
-            PnDSetAlreadyUsedMagicPortal(true)
+            PnDUseMagicPortal()
         end
         riverFigurePlacement(newFigure, tileGrid[lastPlacedTileX][lastPlacedTileZ])
         return nextState('placed figure')
@@ -277,138 +321,6 @@ function checkTile(params)
     else
         allErrorMessage({"MESSAGE_INVALID_LOCATION_TILE_NOT_ALIGNED"}, activePlayers[currentPlayer])
     end
-end
-
-function isTileInPlay()
-    if tileInPlay == nil then
-        for nestedX, featureColumn in pairs(tileGrid) do
-            for nestedZ, _ in pairs(featureColumn) do
-                tileInPlay = true
-                break
-            end
-        end
-    end
-    return tileInPlay
-end
-
-function isValidTileLocation(tile, tileRotation, xIndex, zIndex, verbose)
-    local tileData = getTileDataForTile(tile)
-    if tileGridOccupied(xIndex, zIndex) then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_TILE_LOCATION_TAKEN"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if not (not isTileInPlay() or
-    tileGridOccupied(xIndex + 1, zIndex) or tileGridOccupied(xIndex - 1, zIndex) or
-    tileGridOccupied(xIndex, zIndex + 1) or tileGridOccupied(xIndex, zIndex - 1)) then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_TILE_NOT_ADJACENT"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if not (xIndex >= MIN_X and xIndex <= MAX_X and zIndex >= MIN_Z and zIndex <= MAX_Z) then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_TILE_OUT_OF_BOUNDS"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if not ((not tileGridOccupied(xIndex + 1, zIndex) or tileConnectsToSide(tile, tileRotation, 4, getObjectFromGUID(tileGrid[xIndex + 1][zIndex].tile_guid), tileGrid[xIndex + 1][zIndex].rotation)) and
-    (not tileGridOccupied(xIndex - 1, zIndex) or tileConnectsToSide(tile, tileRotation, 2, getObjectFromGUID(tileGrid[xIndex - 1][zIndex].tile_guid), tileGrid[xIndex - 1][zIndex].rotation)) and
-    (not tileGridOccupied(xIndex, zIndex + 1) or tileConnectsToSide(tile, tileRotation, 3, getObjectFromGUID(tileGrid[xIndex][zIndex + 1].tile_guid), tileGrid[xIndex][zIndex + 1].rotation)) and
-    (not tileGridOccupied(xIndex, zIndex - 1) or tileConnectsToSide(tile, tileRotation, 1, getObjectFromGUID(tileGrid[xIndex][zIndex - 1].tile_guid), tileGrid[xIndex][zIndex - 1].rotation))) then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_TILE_FEATURES_DONT_MATCH"}, activePlayers[currentPlayer]) end
-        return false
-    end
-
-    if tileData.sides[1] == 'Abbey' and
-    ((not tileGridOccupied(xIndex + 1, zIndex)) or (not tileGridOccupied(xIndex - 1, zIndex)) or (not tileGridOccupied(xIndex, zIndex + 1)) or (not tileGridOccupied(xIndex, zIndex - 1))) then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_ABBEY"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if controlPanelSettings['CultTiles'] then
-        local challengerTile = nil
-        local challengedTile = nil
-        local specialFeatures = tileData.specialFeatures
-        if specialFeatures ~= nil then
-            for _, feature in ipairs(specialFeatures) do
-                if feature[1] == 'Cloister' or feature[1] == 'Shrine' then challengerTile = feature[1] end
-                if feature[1] == 'Abbey' then challengerTile = 'Cloister' end
-            end
-        end
-        if challengerTile ~= nil then
-            if challengerTile == 'Cloister' then
-                challengedTile = 'Shrine'
-            else
-                challengedTile = 'Cloister'
-            end
-            local numChallenger = 1
-            local numChallenged = 0
-            for x=-1, 1 do
-                for z=-1, 1 do
-                    if not (x == 0 and z == 0) and tileGridOccupied(xIndex + x, zIndex + z) then
-                        local specialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex + x][zIndex + z].tile_guid)).specialFeatures
-                        if specialFeatures ~= nil then
-                            for _, feature in ipairs(specialFeatures) do
-                                local adjacentFeature = feature[1]
-                                if adjacentFeature == 'Abbey' then adjacentFeature = 'Cloister' end
-                                if adjacentFeature == challengedTile then
-                                    numChallenged = numChallenged + 1
-                                    for nested_x=-1, 1 do
-                                        for nested_z=-1, 1 do
-                                            if not (nested_x == 0 and nested_z == 0) and tileGridOccupied(xIndex + x + nested_x, zIndex + z + nested_z) then
-                                                local nestedSpecialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex + x + nested_x][zIndex + z + nested_z].tile_guid)).specialFeatures
-                                                if nestedSpecialFeatures ~= nil then
-                                                    for _, nestedFeature in ipairs(nestedSpecialFeatures) do
-                                                        local nestedAdjacentFeature = nestedFeature[1]
-                                                        if nestedAdjacentFeature == 'Abbey' then nestedAdjacentFeature = 'Cloister' end
-                                                        if nestedAdjacentFeature == challengerTile then
-                                                            numChallenger = numChallenger + 1
-                                                        end
-                                                    end
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            if numChallenged > 1 or numChallenger > 1 then
-                if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_SHRINE_CLOISTER"}, activePlayers[currentPlayer]) end
-                return false
-            end
-        end
-    end
-    --validate river piece
-    local isStartingPiece = tileData.isStartingPiece
-    if isStartingPiece then
-        local hasRiver = false
-        local riverHasConnection = false
-        for i=1, 4 do
-            if tileData.sides[(3 + i - tileRotation) % 4 + 1] == 'River' then
-                hasRiver = true
-                local diff = 0
-                local x = xIndex
-                local z = zIndex
-                if i > 2 then diff = 1 else diff = -1 end
-                if i % 2 == 0 then x = x + diff else z = z + diff end
-                --if it has a river, then the following must be true for at least one of the sides
-                if tileGridOccupied(x, z) and tileConnectsToSide(tile, tileRotation, i, getObjectFromGUID(tileGrid[x][z].tile_guid), tileGrid[x][z].rotation) then
-                    riverHasConnection = true
-                    --the following checks to see if this tile would create a "U-turn" such that the river folds back on itself
-                    --this is illegal and can easily lead to issues
-                    --Though technically illegal, it is possible to still make a river that folds back on itself.
-                    if not controlPanelSettings["RiverAllowUTurns"] and ((tileData.sides[(3 + i + 1 - tileRotation) % 4 + 1] == 'River' and getTileDataForTile(getObjectFromGUID(tileGrid[x][z].tile_guid)).sides[(3 + i + 1 - tileGrid[x][z].rotation) % 4 + 1] == 'River') or
-                    (tileData.sides[(3 + i + 3 - tileRotation) % 4 + 1] == 'River' and getTileDataForTile(getObjectFromGUID(tileGrid[x][z].tile_guid)).sides[(3 + i + 3 - tileGrid[x][z].rotation) % 4 + 1] == 'River')) then
-                        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_RIVER_U_TURN"}, activePlayers[currentPlayer]) end
-                        return false
-                    end
-                end
-            end
-        end
-        if not controlPanelSettings["RiverAllowUnconnected"] and hasRiver and riverIsOpen() and not riverHasConnection then
-            if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_RIVER_UNCONNECTED"}, activePlayers[currentPlayer]) end
-            return false
-        end
-    end
-    return true
 end
 
 function isValidFigureLocation(newFigure, xIndex, zIndex, featureMapPosition, featureNum, verbose)
@@ -491,7 +403,8 @@ function isValidFigureLocation(newFigure, xIndex, zIndex, featureMapPosition, fe
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_SHEPHERD"}, activePlayers[currentPlayer]) end
         return false
     end
-    if newFigure.getVar('figureName') == 'Abbot' and not (nameOfFeature == 'Garden' or nameOfFeature == 'Cloister' or nameOfFeature == 'Abbey') then
+    --the abbot goes on a garden or a monastery: cloister, abbey or shrine (CAR)
+    if newFigure.getVar('figureName') == 'Abbot' and not (nameOfFeature == 'Garden' or table.contains(CLOISTER_FEATURES, nameOfFeature)) then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_ABBOT"}, activePlayers[currentPlayer]) end
         return false
     end
@@ -566,164 +479,10 @@ function isValidFigureLocation(newFigure, xIndex, zIndex, featureMapPosition, fe
     if (table.contains(FOLLOWER_TYPES, newFigure.getVar('figureName')) and numFollowers == 0 and numBarns == 0) or
         (newFigure.getVar('figureName') == 'Shepherd' and numShepherds == 0) or
         (newFigure.getVar('figureName') == 'Barn' and numBarns == 0) or
-         TnBIsDependentFigure(newFigure) then
+         anyHook('isDependentFigure', newFigure) then
         return true
     else
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_FEATURE_ALREADY_OCCUPIED"}, activePlayers[currentPlayer]) end
     end
-    return false
-end
-
-function isValidCoCLocation(newFigure, featureNum, verbose)
-    local nameOfFeature = featureList[featureNum].nameOfFeature
-
-    if not (table.contains(FOLLOWER_TYPES, newFigure.getVar('figureName')) or newFigure.getVar('figureName') == 'Count') then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_ILLEGAL_FIGURE"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if nameOfFeature == 'Carcassonne' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_NOT_A_QUARTER"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if string.sub(nameOfFeature,1,8) ~= 'Quarter-' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if newFigure.getVar('figureName') == 'Abbot' and nameOfFeature ~= 'Quarter-Cathedral' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_ABBOT"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if newFigure.getVar('figureName') == 'Mayor' and nameOfFeature ~= 'Quarter-Castle' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_MAYOR"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if newFigure.getVar('figureName') == 'Wagon' and nameOfFeature == 'Quarter-Market' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_WAGON"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if nameOfFeature == 'Quarter-Blacksmith' and controlPanelSettings['BaseDisableRoads'] then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_ROADS_DISABLED"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if nameOfFeature == 'Quarter-Castle' and controlPanelSettings['BaseDisableCities'] then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_CITIES_DISABLED"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if nameOfFeature == 'Quarter-Market' and controlPanelSettings['BaseDisableFields'] then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_FIELDS_DISABLED"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    if nameOfFeature == 'Quarter-Cathedral' and controlPanelSettings['BaseDisableCloisters'] then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_CLOISTERS_DISABLED"}, activePlayers[currentPlayer]) end
-        return false
-    end
-    return true
-end
-
-function isValidLocationFromCoC(newFigure, featureNum, verbose)
-    local nameOfFeature = featureList[featureNum].nameOfFeature
-    local numOpenings = featureList[featureNum].numOpenings
-    if carcassonneFigures[newFigure.getVar('owner')] == nil or carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == nil then
-        if verbose then allErrorMessage({"MESSAGE_COC_FROM_CITY_ILLEGAL_FIGURE"}, activePlayers[currentMiniTurn]) end
-        return false
-    end
-
-    local validFeature
-    if carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == 'Blacksmith' then
-        validFeature = 'Road'
-    elseif carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == 'Castle' then
-        validFeature = 'City'
-    elseif carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == 'Cathedral' then
-        validFeature = 'Cloister'
-    elseif carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] == 'Market' then
-        validFeature = 'Field'
-    else
-        if verbose then allErrorMessage("Error: Unrecognized feature: " .. carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] .. " Please tell the dev.", activePlayers[currentMiniTurn]) end
-        return false
-    end
-
-    if nameOfFeature == 'Abbey' or nameOfFeature == 'Shrine' then
-        nameOfFeature = 'Cloister'
-    end
-
-    if nameOfFeature ~= validFeature then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_FROM_WRONG_QUARTER", {'{f1}', carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()]}, {'{s1}', validFeature}}, activePlayers[currentMiniTurn]) end
-        return false
-    end
-
-    if nameOfFeature == 'Tower Foundation' then
-        --does this need a special error message? I think it's obvious that a tower can't be "completed"
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_COMPLETED_ONLY"}, activePlayers[currentMiniTurn]) end
-        return false
-    end
-
-    if numOpenings ~= 0 and carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] ~= 'Market' and turnState ~= 'game over - prompt moving from carcassonne' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_COMPLETED_ONLY"}, activePlayers[currentMiniTurn]) end
-        return false
-    end
-    if numOpenings == 0 and carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] ~= 'Market' and turnState == 'game over - prompt moving from carcassonne' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_END_GAME_INCOMPLETE_ONLY"}, activePlayers[currentMiniTurn]) end
-        return false
-    end
-
-    if not gameIsActive() then return true end
-
-    local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[lastPlacedTileX][lastPlacedTileZ].tile_guid))
-    local specialFeatures = tileData.specialFeatures
-
-    local isAbbey = false
-    if specialFeatures ~= nil then
-        for _, specialFeature in ipairs(specialFeatures) do
-            if specialFeature[1] == 'Abbey' then
-                isAbbey = true
-            end
-        end
-    end
-
-    local positionsToVisit = {}
-    if specialFeatures ~= nil then
-        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
-            if specialFeature[3] ~= nil then
-                table.insert(positionsToVisit, specialFeatureNum+12)
-            end
-        end
-    end
-    for featureMapPosition=1, 12 do
-        table.insert(positionsToVisit, featureMapPosition)
-    end
-    for _, featureMapPosition in ipairs(positionsToVisit) do
-        --find if featureNum is one of the features that was added to by the last tile placed
-        local nestedFeatureNum = nil
-        if isAbbey and featureMapPosition < 13 then
-            local connectedFeatureMapPosition, connectedX, connectedZ = getConnectingFeatureMapPosition(lastPlacedTileX, lastPlacedTileZ, featureMapPosition, TILE_STANDARD_ROTATION)
-            nestedFeatureNum = getFeatureNumAt(connectedX, connectedZ, connectedFeatureMapPosition)
-        else --Note that this includes the Abbey itself if isAbbey == true and featureMapPosition == 13. This is intended.
-            nestedFeatureNum = getFeatureNumAt(lastPlacedTileX, lastPlacedTileZ, featureMapPosition)
-        end
-        if nestedFeatureNum ~= nil then
-            if nameOfFeature == 'Field' and table.contains(barnFeatureNumbers, featureNum) then
-                return true
-            elseif nameOfFeature ~= 'Field' and featureNum == nestedFeatureNum then
-                return true
-            end
-        end
-    end
-
-    --find if a proximity feature completed by the last tile placed
-    if nameOfFeature == 'Cloister' then --Note up above Abbeys and Shrines are given the name 'Cloister'. They are included in this logic
-        for _, offset in ipairs(DIAGONAL_DELTA) do
-            local neighborX = lastPlacedTileX + offset.x
-            local neighborZ = lastPlacedTileZ + offset.z
-            if tileGridOccupied(neighborX, neighborZ) then
-                for _, neighborFeatureNum in pairs(tileGrid[neighborX][neighborZ].featureMap) do
-                    if featureNum == neighborFeatureNum then
-                        return true
-                    end
-                end
-            end
-        end
-    end
-
-    if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_LAST_TILE_ONLY"}, activePlayers[currentMiniTurn]) end
     return false
 end

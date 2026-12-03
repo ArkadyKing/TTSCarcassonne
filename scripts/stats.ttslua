@@ -1,9 +1,9 @@
 --Track stats within the game
 
 -- Supplementary per player statistics that are not direct scoring
-additionalPlayerStats = {}
+local additionalPlayerStats = {}
 -- Supplementary game statistics
-globalStats = {}
+local globalStats = {}
 
 function statsInitializeGlobalStats()
     globalStats = {}
@@ -31,11 +31,7 @@ function statsInitializeAdditionalPlayerStats()
         end
         playerStats['Cloisters'] = 0
         playerStats['Pennants'] = 0
-        TnBInitializeAdditionalPlayerStats(playerStats)
-        InCInitializeAdditionalPlayerStats(playerStats)
-        AnMInitializeAdditionalPlayerStats(playerStats)
-        riverInitializeAdditionalPlayerStats(playerStats)
-        HaSInitializeAdditionalPlayerStats(playerStats)
+        runHooks('initializeAdditionalPlayerStats', playerStats)
     end
 end
 
@@ -61,7 +57,7 @@ function statsScoredFeatures(player, nameOfFeature, featureComplete, featureFoll
                 playerStats['Pennants'] = playerStats['Pennants'] + 1
             end
         end
-        InCScoredCathedrals(playerStats, featureListSpecialFigures, points, numElements)
+        runHooks('featureScoredStats', nameOfFeature, playerStats, featureListSpecialFigures, points, numElements)
     elseif nameOfFeature == 'Road' then
         if playerStats['Roads Scored'] == nil then
             return
@@ -76,7 +72,7 @@ function statsScoredFeatures(player, nameOfFeature, featureComplete, featureFoll
                 table.insert(globalStats["LargestPointRoad"].players, player)
             end
         end
-        InCScoredInns(playerStats, featureListSpecialFigures, points, numElements)
+        runHooks('featureScoredStats', nameOfFeature, playerStats, featureListSpecialFigures, points, numElements)
     elseif nameOfFeature == 'Cloister' then
         if playerStats['Cloisters'] == nil then
             return
@@ -94,7 +90,7 @@ function statsScoredFeatures(player, nameOfFeature, featureComplete, featureFoll
                 end
             end
         end
-        HaSCheckForVineyard(playerStats, featureListSpecialFigures)
+        runHooks('featureScoredStats', nameOfFeature, playerStats, featureListSpecialFigures, points, numElements)
 
     elseif nameOfFeature == 'Field' then
         --Determine if this breaks the record for largest number of points scored for a farm
@@ -123,6 +119,33 @@ function statsScoredFeatures(player, nameOfFeature, featureComplete, featureFoll
             end
         end
     end
+end
+
+--counts one more of key for player (an expansion's statistic, created by its initializeAdditionalPlayerStats hook)
+function statsCount(player, key)
+    local playerStats = additionalPlayerStats[player]
+    if playerStats ~= nil and playerStats[key] ~= nil then
+        playerStats[key] = playerStats[key] + 1
+    end
+end
+
+--records numTiles for player if it beats the record ('LongestRoad' or 'LargestCity'); returns true if it did
+function statsBeatRecord(record, player, numTiles)
+    if numTiles > globalStats[record].numTiles then
+        globalStats[record].numTiles = numTiles
+        globalStats[record].player = player
+        return true
+    end
+    return false
+end
+
+--the additional statistics of player, one "name: value" line each
+function statsPlayerSummary(player)
+    local text = ""
+    for field, value in pairs(additionalPlayerStats[player]) do
+        text = text .. translate(field) .. ": " .. value .. "\n"
+    end
+    return text
 end
 
 function statsHandleFeatureComplete(feature)
@@ -217,7 +240,7 @@ function statsDisplayGlobalStats()
 end
 
 --Restore any saved data from stats
-function statsLoadData(saved_data)
+local function statsLoadData(saved_data)
     additionalPlayerStats = saved_data.additionalPlayerStats
     if additionalPlayerStats == nil and activePlayers ~= nil then
         --saves made before v1.25 have no per-player stats
@@ -234,7 +257,10 @@ function statsLoadData(saved_data)
 end
 
 --Save data from stats
-function statsSaveData(saved_data)
+local function statsSaveData(saved_data)
     saved_data.additionalPlayerStats = additionalPlayerStats
     saved_data.globalStats = globalStats
 end
+
+addHook('loadData', statsLoadData)
+addHook('saveData', statsSaveData)

@@ -1,14 +1,11 @@
 --Encapsulate the behavior of the Inns and Cathedrals expansion (InC)
 
+-- private functions
+local InCScoredCathedrals, InCScoredInns
 
---Player scoring data specific to expansion
-function InCInitializeAdditionalPlayerStats(player)
-    --[[
-    For now, the stats for the expansion will be created as inns and cathedrals
-    are scored so that players that don't score them will have "nil" stats
-    which is different than having a value of 0
-    ]]--
-end
+
+--The stats of the expansion are created as inns and cathedrals are scored, so that players
+--that don't score them have "nil" stats, which is different than having a value of 0
 
 --Track stats for cathedrals
 function InCScoredCathedrals(playerStats, featureListSpecialFigures, points, numElements)
@@ -85,10 +82,10 @@ function InCScoredInns(playerStats, featureListSpecialFigures, points, numElemen
 
 end
 
---Restore any saved data from InC expansion
-function InCLoadData(saved_data)
-end
-
---Save data from InC expansion
-function InCSaveData(saved_data)
-end
+addHook('featureScoredStats', function(nameOfFeature, playerStats, featureListSpecialFigures, points, numElements)
+    if nameOfFeature == 'City' then
+        InCScoredCathedrals(playerStats, featureListSpecialFigures, points, numElements)
+    elseif nameOfFeature == 'Road' then
+        InCScoredInns(playerStats, featureListSpecialFigures, points, numElements)
+    end
+end)

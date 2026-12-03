@@ -1,0 +1,132 @@
+--The School (mini expansion, 1st edition rules): the two school tiles lie next to the starting tile and the teacher
+--stands on the school. A player who completes one of the roads leading to the school takes the teacher after the scoring.
+--When the next feature is scored during the game, the player with the teacher scores the same points (the highest
+--score if several players score) and returns the teacher to the school. Once all roads to the school are completed,
+--the teacher stays at the school. The teacher scores nothing at the end of the game.
+
+--the player who has the teacher (nil: the teacher is at the school)
+local teacherHolder = nil
+--the player who completed a road to the school this turn; takes the teacher after the scoring
+local teacherClaimer = nil
+
+local function schoolEnabled()
+    return controlPanelSettings['StartingTileSchool'] == true
+end
+
+local function schoolTileGuids()
+    local tiles = EXPANSION_BAGS['School'].contents['SchoolStartingTiles'].contents
+    return {tiles[1].guid, tiles[2].guid}
+end
+
+--grid positions of the school tiles on the board
+local function schoolTileCells()
+    local cells = {}
+    local guids = schoolTileGuids()
+    for x, column in pairs(tileGrid) do
+        for z, cell in pairs(column) do
+            if cell.tile_guid == guids[1] or cell.tile_guid == guids[2] then
+                table.insert(cells, {x = x, z = z})
+            end
+        end
+    end
+    return cells
+end
+
+--featureNums of the roads leading to the school (every road on a school tile ends at the school)
+local function schoolRoads()
+    local roads = {}
+    for _, cell in ipairs(schoolTileCells()) do
+        for featureMapPosition = 1, 4 do
+            local featureNum = getFeatureNumAt(cell.x, cell.z, featureMapPosition)
+            if featureNum ~= nil and featureList[featureNum] ~= nil and featureList[featureNum].nameOfFeature == 'Road' then
+                roads[featureNum] = true
+            end
+        end
+    end
+    return roads
+end
+
+--all roads to the school are completed: the teacher no longer leaves it
+local function schoolAllRoadsCompleted()
+    for featureNum, _ in pairs(schoolRoads()) do
+        if featureList[featureNum].numOpenings ~= 0 then return false end
+    end
+    return true
+end
+
+local function schoolTeacher()
+    return getObjectFromGUID(EXPANSION_BAGS['School'].contents['Teacher'].guid)
+end
+
+--puts the teacher back on the school (between the two school tiles)
+local function schoolReturnTeacher()
+    teacherHolder = nil
+    local teacher = schoolTeacher()
+    local cells = schoolTileCells()
+    if teacher == nil or #cells < 2 then return end
+    local x = ((cells[1].x + cells[2].x) / 2) * TILE_SPACING - MIDDLE_OFFSET.x
+    local z = ((cells[1].z + cells[2].z) / 2) * TILE_SPACING - MIDDLE_OFFSET.z
+    teacher.setLock(false)
+    teacher.setPositionSmooth({x, TABLE_SURFACE_Y + 1, z}, false, false)
+    Wait.time(function() if teacher ~= nil and not teacher.isDestroyed() then teacher.setLock(true) end end, 1.5)
+end
+
+--gives the teacher to player: it stands in front of the player, next to the figure pad
+local function schoolGiveTeacher(player)
+    teacherHolder = player
+    allGameMessage({"MESSAGE_SCHOOL_TEACHER_TAKEN", {'{p1}', getPlayerOwnerName(player)}}, player_color_tints[player])
+    local teacher = schoolTeacher()
+    local figurePad = figurepad_GUIDs[player] ~= nil and getObjectFromGUID(figurepad_GUIDs[player]) or nil
+    if teacher == nil or figurePad == nil then return end
+    local position = figurePad.getPosition()
+    local dx, dz = rotateCoordinatesDegrees(0, 2.5, -figurePad.getRotation().y)
+    teacher.setLock(false)
+    teacher.setPositionSmooth({position.x + dx, position.y + 1, position.z + dz}, false, false)
+end
+
+addHook('initializeScoreSummary', function(player)
+    if schoolEnabled() then
+        player['Teacher'] = 0
+    end
+end)
+--a road to the school was completed: the player takes the teacher after the scoring
+addHook('featureCompleted', function(feature)
+    if not schoolEnabled() or feature.nameOfFeature ~= 'Road' then return end
+    for featureNum, _ in pairs(schoolRoads()) do
+        if featureList[featureNum] == feature then
+            teacherClaimer = activePlayers[currentPlayer]
+        end
+    end
+end)
+--the player with the teacher scores the same points for the next feature scored during the game, then returns the teacher
+addHook('featureScored', function(featureNum, nameOfFeature, scoredPoints, gameover)
+    if not schoolEnabled() or teacherHolder == nil or gameover then return end
+    local best = 0
+    for _, points in pairs(scoredPoints) do
+        if points > best then best = points end
+    end
+    if best <= 0 then return end
+    allGameMessage({"MESSAGE_SCHOOL_TEACHER_SCORE", {'{p1}', getPlayerOwnerName(teacherHolder)}, {'{n1}', best}}, player_color_tints[teacherHolder])
+    scorePoints(teacherHolder, 'Teacher', best, true)
+    schoolReturnTeacher()
+end)
+--after the scoring, the player who completed a road to the school takes the teacher (unless all roads are completed)
+addHook('afterScoring', function()
+    if not schoolEnabled() or teacherClaimer == nil then return end
+    local claimer = teacherClaimer
+    teacherClaimer = nil
+    if schoolAllRoadsCompleted() then
+        if teacherHolder ~= nil then schoolReturnTeacher() end
+        allGameMessage({"MESSAGE_SCHOOL_TEACHER_STAYS"}, NEUTRAL_COLOR)
+        return
+    end
+    schoolGiveTeacher(claimer)
+end)
+addHook('loadData', function(saved_data)
+    teacherHolder = saved_data.teacherHolder
+    teacherClaimer = saved_data.teacherClaimer
+end)
+addHook('saveData', function(saved_data)
+    saved_data.teacherHolder = teacherHolder
+    saved_data.teacherClaimer = teacherClaimer
+end)

@@ -1,8 +1,17 @@
 --Encapsulate the behavior of the Goldmines mini expansion (gold)
 
+-- private functions
+local goldCheckTileForGold, goldGiveGold, goldInitializeAdditionalPlayerStats, goldPlaceGold, goldPromptGoldChoice, goldRewardGold, goldScoreFeatures
+
+--gold bars won by scoring features this turn: [gold guid] = {players that may take it}
+local goldRewards = {}
+--the gold bars each player held before the gold was handed out this turn
+local tempGoldCounts = {}
+--the gold bars the acting player may choose from
+local eligibleGold = {}
 
 --Scoring data specific to expansion
-function goldInitializeScoreSummary(player)
+local function goldInitializeScoreSummary(player)
     if controlPanelSettings['GoldminesGold'] then
         player['Gold'] = 0
     end
@@ -19,7 +28,7 @@ function goldCheckTileForGold()
         if specialFeatures ~= nil then
             for _, specialFeature in ipairs(specialFeatures) do
                 if specialFeature[1] == 'Gold' then
-                    return nextState('has gold')
+                    return true
                 end
             end
         end
@@ -74,7 +83,7 @@ function goldScoreFeatures()
             end
             allGameMessage({"MESSAGE_SCORE_GOLD_MINES", {'{p1}', getPlayerOwnerName(player)}, {'{n1}', playerNumGold * goldMultiplier}, {'{n2}', playerNumGold}, {'{n3}', goldMultiplier}}, player_color_tints[player])
             scorePoints(player, 'Gold', playerNumGold * goldMultiplier, true)
-            traversedFeaturePositions = {}
+            clearScoringMarkers()
 
             if showMarkers == 'Both' or showMarkers == 'Scoring' then
                 praiseFiguresCameraFocus(true)
@@ -88,12 +97,12 @@ function goldScoreFeatures()
     return false
 end
 
-function goldIsFigureReturned(figure_obj)
+local function goldIsFigureReturned(figure_obj)
     local ret = (figure_obj.getVar('figureName') == GOLD_BAR_NAME)
     return ret
 end
 
-function goldReturnFigure(figure_obj)
+local function goldReturnFigure(figure_obj)
     local container = getObjectFromGUID(EXPANSION_BAGS['Goldmines'].contents['GoldminesGold'].guid)
     if container ~= nil then
         container.putObject(figure_obj)
@@ -101,46 +110,45 @@ function goldReturnFigure(figure_obj)
 end
 
 function goldRewardGold()
-    if currentMiniTurn == nil then
-        currentMiniTurn = currentPlayer
+    if not isMiniTurn() then
+        miniTurnBegin()
     else
-        currentMiniTurn = currentMiniTurn + 1
+        miniTurnAdvance()
     end
     local test = 0
-    if scoringRewards['Gold'] ~= nil then
+    if goldRewards ~= nil then
         while true do
-            if currentMiniTurn > #activePlayers then currentMiniTurn = 1 end
             local eligiblePlayers = {}
             eligibleGold = {}
-            for gold_guid, players in pairs(scoringRewards['Gold']) do
+            for gold_guid, players in pairs(goldRewards) do
                 for _, player in ipairs(players) do
                     if not table.contains(eligiblePlayers, player) then
                         table.insert(eligiblePlayers, player)
                     end
                 end
-                if table.contains(players, activePlayers[currentMiniTurn]) then
+                if table.contains(players, actingPlayer()) then
                     table.insert(eligibleGold, gold_guid)
                 end
             end
             if #eligibleGold == 1 or (#eligibleGold > 0 and #eligiblePlayers == 1) then
-                allGameMessage({"MESSAGE_GOLD_MINES_GOLD_AWARDED", {'{p1}', getPlayerOwnerName(activePlayers[currentMiniTurn])}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
-                return goldGiveGold(eligibleGold[1], activePlayers[currentMiniTurn])
+                allGameMessage({"MESSAGE_GOLD_MINES_GOLD_AWARDED", {'{p1}', getPlayerOwnerName(actingPlayer())}}, player_color_tints[actingPlayer()], actingPlayer())
+                return goldGiveGold(eligibleGold[1], actingPlayer())
             elseif #eligibleGold > 1 then
-                allGameMessage({"MESSAGE_GOLD_MINES_TAKE_GOLD_PROMPT", {'{p1}', getPlayerOwnerName(activePlayers[currentMiniTurn])}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
+                allGameMessage({"MESSAGE_GOLD_MINES_TAKE_GOLD_PROMPT", {'{p1}', getPlayerOwnerName(actingPlayer())}}, player_color_tints[actingPlayer()], actingPlayer())
                 return goldPromptGoldChoice(eligibleGold)
             end
             local count = 0
-            for _, gold in pairs(scoringRewards['Gold']) do
+            for _, gold in pairs(goldRewards) do
                 if gold ~= nil then
                     count = count + 1
                 end
             end
-            currentMiniTurn = currentMiniTurn + 1
+            miniTurnAdvance()
             if count == 0 then break end
         end
     end
-    currentMiniTurn = nil
-    scoringRewards['Gold'] = nil
+    miniTurnEnd()
+    goldRewards = {}
     return nextState('next')
 end
 
@@ -163,7 +171,7 @@ function goldTakeGoldButton(object, sPlayer)
     end
 end
 
-function goldGetGold()
+local function goldGetGold()
     local gold = {}
     for _, player_color in ipairs(activePlayers) do
         local playerPossessions = getObjectFromGUID(playerPossessionScriptingZones[player_color]).getObjects()
@@ -181,14 +189,14 @@ end
 function goldGiveGold(gold, player_color)
     local tradeGoodPile
     local x, z = rotateCoordinates(PLAYER_POSSESSION_POSITIONS['Gold'].x - PLAYER_POSSESSION_SPACING * tempGoldCounts[player_color], PLAYER_POSSESSION_POSITIONS['Gold'].z, player_possession_areas[player_color].rotation)
-    x = player_possession_areas[activePlayers[currentMiniTurn]].x + x
-    z = player_possession_areas[activePlayers[currentMiniTurn]].z + z
+    x = player_possession_areas[actingPlayer()].x + x
+    z = player_possession_areas[actingPlayer()].z + z
 
     getObjectFromGUID(gold).setPositionSmooth({x, 2, z})
-    getObjectFromGUID(gold).setRotationSmooth({0, player_possession_areas[activePlayers[currentMiniTurn]].rotation * -90 + 90, 0})
+    getObjectFromGUID(gold).setRotationSmooth({0, player_possession_areas[actingPlayer()].rotation * -90 + 90, 0})
 
     tempGoldCounts[player_color] = tempGoldCounts[player_color] + 1
-    scoringRewards['Gold'][gold] = nil
+    goldRewards[gold] = nil
     return goldRewardGold()
 end
 
@@ -263,3 +271,45 @@ function goldPlaceGold(i)
     nextState('next')
 
 end
+
+addHook('initializeScoreSummary', goldInitializeScoreSummary)
+addHook('returnFigure', function(figure_obj)
+    if goldIsFigureReturned(figure_obj) then
+        goldReturnFigure(figure_obj)
+        return true
+    end
+end)
+addHook('scoreGameEndPossessions', goldScoreFeatures)
+--the winners of a scored city, road or cloister may take the gold bars on its tiles (traversed just before)
+addHook('followerScored', function(follower, featureNum, nameOfFeature, winner)
+    if winner and nameOfFeature ~= 'Field' and #traversedGoldBars > 0 then
+        for _, gold in ipairs(traversedGoldBars) do
+            if goldRewards[gold.getGUID()] == nil then goldRewards[gold.getGUID()] = {} end
+            if not table.contains(goldRewards[gold.getGUID()], follower.getVar('owner')) then
+                table.insert(goldRewards[gold.getGUID()], follower.getVar('owner'))
+            end
+        end
+    end
+end)
+
+onState('check added tile feature - gold', function()
+    if goldCheckTileForGold() then
+        return nextState('has gold')
+    end
+    return nextState('next')
+end)
+
+onState('place gold on tile', function()
+    goldAddGoldToTile(lastPlacedTileX, lastPlacedTileZ)
+    nextState('next')
+end)
+
+onState('awaiting gold placement', function()
+    gameNotification({"MESSAGE_GOLD_MINES_PLACE_GOLD_PROMPT"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+    return goldDisplayButtons()
+end)
+
+onState('reward gold', function()
+    tempGoldCounts = goldGetGold()
+    return goldRewardGold()
+end)

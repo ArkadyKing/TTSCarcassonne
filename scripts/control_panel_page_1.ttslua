@@ -1,6 +1,6 @@
 #include !\TTSCarcassonne\scripts\control_panel_common
 
-local LANGUAGE_ICONS = {['en-US'] = "UK/US Flag", ['nl-NL'] = "NL Flag", ['zh-TW'] = "TW Flag", ['ru-RU'] = "RU Flag"}
+local LANGUAGE_ICONS = {['en-US'] = "UK/US Flag", ['nl-NL'] = "NL Flag", ['zh-TW'] = "TW Flag", ['ru-RU'] = "RU Flag", ['ja-JP'] = "JP Flag"}
 
 local EASY_AI_COLOR = {r=0.5,g=1.0,b=0.5}
 local HARD_AI_COLOR = {r=1,g=0.3,b=0.3}
@@ -39,7 +39,7 @@ function onLoad(saved_data)
     else
         dropDownToggle = false
     end
-    Timer.create({identifier='' .. os.clock(), function_name='initializeControlPanelPage', function_owner=nil, parameters=nil, delay=0.0001})
+    initializeWhenUILoaded()
 end
 
 function initializeControlPanelPage()
@@ -59,6 +59,7 @@ function initializeControlPanelPage()
     self.UI.setAttribute("zh-TW", "icon", "TW Flag")
     self.UI.setAttribute("nl-NL", "icon", "NL Flag")
     self.UI.setAttribute("ru-RU", "icon", "RU Flag")
+    self.UI.setAttribute("ja-JP", "icon", "JP Flag")
 
     self.UI.setAttribute("AI/Hotseat", "text", translate("AI/Hotseat (H)"))
     self.UI.setAttribute("Green", "text", translate("Green"))

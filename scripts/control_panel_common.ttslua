@@ -19,7 +19,7 @@ NUM_CASTLES_PER_PLAYER = {[0] = 3, [1] = 3, [2] = 3, [3] = 3, [4] = 3, [5] = 2, 
 -- all others are required to be unique
 incompatibleStartingCombinations = {
     ['StartingTileBase'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
-                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileSchool', 'StartingTileWindRoses'},
+                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                             label="LABEL_BASE_STARTING_TILE"},
     ['StartingTileRiver'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                             label="LABEL_THE_RIVER"},
@@ -31,7 +31,8 @@ incompatibleStartingCombinations = {
                             label="LABEL_CITY_OF_CARCASSONNE"},
     ['StartingTileWoF'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                            label="LABEL_WHEEL_OF_FORTUNE"},
-    ['StartingTileSchool'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
+    --the school lies next to the base starting tile
+    ['StartingTileSchool'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
                            'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                            label="LABEL_SCHOOL"},
     ['StartingTileWindRoses'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
@@ -45,6 +46,12 @@ button_parameters.rotation = {0.0, 180.0, 0.0}
 button_parameters.width = 480
 button_parameters.height = 480
 button_parameters.font_size = 300
+
+--Runs initializeControlPanelPage once the page's XML UI has finished loading. When the page is switched, TTS loads
+--the UI asynchronously (longer with custom assets such as flags); attributes set before that are overwritten by the XML.
+function initializeWhenUILoaded()
+    Wait.condition(initializeControlPanelPage, function() return not self.UI.loading end)
+end
 
 function getCheckboxButtonKey(key)
     return 'btn' .. key .. 'Toggle'
@@ -76,8 +83,20 @@ function onStartingTileCheckboxToggle(sPlayer, key, incompatible_message, allChe
     if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
     if not Global.call('getControlPanelState', {key = key}) and not isCompatibleStartingTile(key) then
         printToColor(translate(incompatible_message), sPlayer, ERROR_COLOR)
-    else
-        onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+        removeIncompatibleStartingTiles(key)
+    end
+    onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+end
+
+--turns off the selected starting tiles that cannot be combined with the given one
+--(their checkboxes are on page 1, which reads the settings when it is shown)
+function removeIncompatibleStartingTiles(key)
+    local starting_tile = incompatibleStartingCombinations[key]
+    if starting_tile == nil then return end
+    for _, setting_key in ipairs(starting_tile.incompatibleList) do
+        if Global.call('getControlPanelState', {key = setting_key}) then
+            Global.call('setControlPanelState', {key = setting_key, value = false})
+        end
     end
 end
 

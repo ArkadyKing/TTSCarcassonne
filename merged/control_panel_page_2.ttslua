@@ -21,7 +21,7 @@ NUM_CASTLES_PER_PLAYER = {[0] = 3, [1] = 3, [2] = 3, [3] = 3, [4] = 3, [5] = 2, 
 -- all others are required to be unique
 incompatibleStartingCombinations = {
     ['StartingTileBase'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
-                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileSchool', 'StartingTileWindRoses'},
+                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                             label="LABEL_BASE_STARTING_TILE"},
     ['StartingTileRiver'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                             label="LABEL_THE_RIVER"},
@@ -33,7 +33,8 @@ incompatibleStartingCombinations = {
                             label="LABEL_CITY_OF_CARCASSONNE"},
     ['StartingTileWoF'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                            label="LABEL_WHEEL_OF_FORTUNE"},
-    ['StartingTileSchool'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
+    --the school lies next to the base starting tile
+    ['StartingTileSchool'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
                            'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                            label="LABEL_SCHOOL"},
     ['StartingTileWindRoses'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
@@ -47,6 +48,12 @@ button_parameters.rotation = {0.0, 180.0, 0.0}
 button_parameters.width = 480
 button_parameters.height = 480
 button_parameters.font_size = 300
+
+--Runs initializeControlPanelPage once the page's XML UI has finished loading. When the page is switched, TTS loads
+--the UI asynchronously (longer with custom assets such as flags); attributes set before that are overwritten by the XML.
+function initializeWhenUILoaded()
+    Wait.condition(initializeControlPanelPage, function() return not self.UI.loading end)
+end
 
 function getCheckboxButtonKey(key)
     return 'btn' .. key .. 'Toggle'
@@ -78,8 +85,20 @@ function onStartingTileCheckboxToggle(sPlayer, key, incompatible_message, allChe
     if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
     if not Global.call('getControlPanelState', {key = key}) and not isCompatibleStartingTile(key) then
         printToColor(translate(incompatible_message), sPlayer, ERROR_COLOR)
-    else
-        onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+        removeIncompatibleStartingTiles(key)
+    end
+    onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+end
+
+--turns off the selected starting tiles that cannot be combined with the given one
+--(their checkboxes are on page 1, which reads the settings when it is shown)
+function removeIncompatibleStartingTiles(key)
+    local starting_tile = incompatibleStartingCombinations[key]
+    if starting_tile == nil then return end
+    for _, setting_key in ipairs(starting_tile.incompatibleList) do
+        if Global.call('getControlPanelState', {key = setting_key}) then
+            Global.call('setControlPanelState', {key = setting_key, value = false})
+        end
     end
 end
 
@@ -328,13 +347,14 @@ local AllCheckboxButtonGroups = {
 numPlayers = 1
 
 function onLoad()
-    Timer.create({identifier='' .. os.clock(), function_name='initializeControlPanelPage', function_owner=nil, parameters=nil, delay=0.0001})
+    initializeWhenUILoaded()
 end
 
 function initializeControlPanelPage()
     localizeUI(Global.call('getControlPanelState', {key = 'currentLanguage'}))
     self.UI.setAttribute("BaseGameExpansionLabel", "text", translate("LABEL_BASE_GAME"))
-    self.UI.setAttribute("BaseTilesLabel", "text", translate("LABEL_TILES"))
+    self.UI.setAttribute("BaseTilesLabel", "text", translate("LABEL_C2_TILES"))
+    self.UI.setAttribute("BaseOldTilesLabel", "text", translate("LABEL_C1_TILES"))
     self.UI.setAttribute("BaseFollowersLabel", "text", translate("Followers"))
     self.UI.setAttribute("CIIAbbotLabel", "text", translate("LABEL_ABBOT"))
     self.UI.setAttribute("MajorExpansionsLabel", "text", translate("LABEL_MAJOR_EXPANSIONS"))
@@ -361,12 +381,11 @@ function initializeControlPanelPage()
     self.UI.setAttribute("NextPageLabel", "text", translate("LABEL_NEXT_PAGE"))
 
 
-    initializeCounter('BaseFollower', COLUMN_3, BUTTON_HEIGHT, ROW_1, "TOOLTIP_FOLLOWER", 'BaseNumFollowers')
-
-
 -- Base game
-    initializeCheckbox(COLUMN_2, ROW_1, 'BaseTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 71}}))
-    initializeCheckbox(COLUMN_4, ROW_1, 'CIIAbbot', translate("TOOLTIP_ALLOW_ABBOT"))
+    initializeCheckbox(COLUMN_2, ROW_1, 'BaseTiles', translate({"TOOLTIP_BASE_TILES_CII", {'{n1}', 71}}))
+    initializeCounter('BaseFollower', COLUMN_4, BUTTON_HEIGHT, ROW_1, "TOOLTIP_FOLLOWER", 'BaseNumFollowers')
+    initializeCheckbox(COLUMN_3, ROW_1, 'BaseOldTiles', translate({"TOOLTIP_BASE_TILES_OLD", {'{n1}', 71}}))
+    initializeCheckbox(COLUMN_5, ROW_1, 'CIIAbbot', translate("TOOLTIP_ALLOW_ABBOT"))
 
 --Inns & Cathedrals
     initializeAllCheckbox(COLUMN_1, ROW_2, 'InCAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
@@ -393,7 +412,6 @@ function initializeControlPanelPage()
 --The Tower
     initializeAllCheckbox(COLUMN_1, ROW_5, 'TowerAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
     initializeCheckbox(COLUMN_2, ROW_5, 'TowerTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 18}}))
-    initializeCounter('BaseFollower', COLUMN_3, BUTTON_HEIGHT, ROW_1, "TOOLTIP_FOLLOWER", 'BaseNumFollowers')
 
     initializeCounter('TowerTowers', COLUMN_3, BUTTON_HEIGHT, ROW_5, "TOOLTIP_TOWER", 'TowerNumTowers')
 end
@@ -408,6 +426,7 @@ function localizeUI(language)
         self.UI.setAttribute("TowerExpansionLabel", "fontSize", 56)
         --ControlPanelItemLabel
         self.UI.setAttribute("BaseTilesLabel", "fontSize", 40)
+        self.UI.setAttribute("BaseOldTilesLabel", "fontSize", 40)
         self.UI.setAttribute("BaseFollowersLabel", "fontSize", 40)
         self.UI.setAttribute("CIIAbbotLabel", "fontSize", 40)
         self.UI.setAttribute("InCTilesLabel", "fontSize", 40)
@@ -468,8 +487,30 @@ function onAllButtonToggle(sPlayer, key)
     end
 end
 
+local function setCheckbox(key, value)
+    Global.call('setControlPanelState', {key = key, value = value})
+    self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = value and 'X' or ''})
+end
+
+--Tiles (Carcassonne II) and Old tiles (1st edition) exclude each other. Choosing an edition also
+--turns the Abbot on (Carcassonne II) or off (1st edition); the Abbot can still be toggled afterwards.
+local function onBaseEditionToggle(sPlayer, key, otherKey, abbot)
+    if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
+    if Global.call('getControlPanelState', {key = key}) then
+        setCheckbox(key, false)
+    else
+        setCheckbox(key, true)
+        setCheckbox(otherKey, false)
+        setCheckbox('CIIAbbot', abbot)
+    end
+end
+
 function onBaseTilesToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'BaseTiles', AllCheckboxButtonGroups)
+    onBaseEditionToggle(sPlayer, 'BaseTiles', 'BaseOldTiles', true)
+end
+
+function onBaseOldTilesToggle(Object, sPlayer)
+    onBaseEditionToggle(sPlayer, 'BaseOldTiles', 'BaseTiles', false)
 end
 
 function onBaseFollowerDecr(Object, sPlayer)

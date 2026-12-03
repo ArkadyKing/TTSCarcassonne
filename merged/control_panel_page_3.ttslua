@@ -21,7 +21,7 @@ NUM_CASTLES_PER_PLAYER = {[0] = 3, [1] = 3, [2] = 3, [3] = 3, [4] = 3, [5] = 2, 
 -- all others are required to be unique
 incompatibleStartingCombinations = {
     ['StartingTileBase'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
-                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileSchool', 'StartingTileWindRoses'},
+                           'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                             label="LABEL_BASE_STARTING_TILE"},
     ['StartingTileRiver'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                             label="LABEL_THE_RIVER"},
@@ -33,7 +33,8 @@ incompatibleStartingCombinations = {
                             label="LABEL_CITY_OF_CARCASSONNE"},
     ['StartingTileWoF'] = {incompatibleList={'StartingTileBase', 'StartingTileSchool', 'StartingTileWindRoses'},
                            label="LABEL_WHEEL_OF_FORTUNE"},
-    ['StartingTileSchool'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
+    --the school lies next to the base starting tile
+    ['StartingTileSchool'] = {incompatibleList={'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
                            'StartingTileCoC', 'StartingTileWoF', 'StartingTileWindRoses'},
                            label="LABEL_SCHOOL"},
     ['StartingTileWindRoses'] = {incompatibleList={'StartingTileBase', 'StartingTileRiver', 'StartingTileRiverII', 'StartingTileRiverBB5',
@@ -47,6 +48,12 @@ button_parameters.rotation = {0.0, 180.0, 0.0}
 button_parameters.width = 480
 button_parameters.height = 480
 button_parameters.font_size = 300
+
+--Runs initializeControlPanelPage once the page's XML UI has finished loading. When the page is switched, TTS loads
+--the UI asynchronously (longer with custom assets such as flags); attributes set before that are overwritten by the XML.
+function initializeWhenUILoaded()
+    Wait.condition(initializeControlPanelPage, function() return not self.UI.loading end)
+end
 
 function getCheckboxButtonKey(key)
     return 'btn' .. key .. 'Toggle'
@@ -78,8 +85,20 @@ function onStartingTileCheckboxToggle(sPlayer, key, incompatible_message, allChe
     if Global.call('checkControlPanelPrivileges', {sColor = sPlayer}) == false then return end
     if not Global.call('getControlPanelState', {key = key}) and not isCompatibleStartingTile(key) then
         printToColor(translate(incompatible_message), sPlayer, ERROR_COLOR)
-    else
-        onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+        removeIncompatibleStartingTiles(key)
+    end
+    onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+end
+
+--turns off the selected starting tiles that cannot be combined with the given one
+--(their checkboxes are on page 1, which reads the settings when it is shown)
+function removeIncompatibleStartingTiles(key)
+    local starting_tile = incompatibleStartingCombinations[key]
+    if starting_tile == nil then return end
+    for _, setting_key in ipairs(starting_tile.incompatibleList) do
+        if Global.call('getControlPanelState', {key = setting_key}) then
+            Global.call('setControlPanelState', {key = setting_key, value = false})
+        end
     end
 end
 
@@ -321,15 +340,15 @@ local COLUMN_6 = -7.1
 local AllCheckboxButtonGroups = {
   ["AnMAll"] = {'AnMTiles', 'AnMAbbey', 'AnMMayor', 'AnMWagon', 'AnMBarn'},
   ["CKnRAll"] = {'KnRBTiles', 'StartingTileCoC', 'KnRBKing', 'KnRBRobber', 'CultTiles'},
-  ["CatapultAll"] = {'CatapultTiles', 'CatapultKnockOut', 'CatapultSeduction', 'CatapultTarget', 'CatapultCatch'},
   ["BCnBAll"] = {'BCnBTiles', 'BCnBBridges', 'BCnBCastles', 'BCnBBazaars'},
-  ["HnSAll"] = {'HnSTiles', 'HnSShepherd', 'HnSHills', 'HnSVineyards'}
+  ["HnSAll"] = {'HnSTiles', 'HnSShepherd', 'HnSHills', 'HnSVineyards'},
+  ["BigTopAll"] = {'BigTopTiles', 'BigTopRingmaster', 'BigTopBigTops', 'BigTopAcrobats'}
 }
 
 numPlayers = 1
 
 function onLoad()
-    Timer.create({identifier='' .. os.clock(), function_name='initializeControlPanelPage', function_owner=nil, parameters=nil, delay=0.0001})
+    initializeWhenUILoaded()
 end
 
 function initializeControlPanelPage()
@@ -346,12 +365,6 @@ function initializeControlPanelPage()
     self.UI.setAttribute("KnRBKingLabel", "text", translate("King"))
     self.UI.setAttribute("KnRBRobberBaronLabel", "text", translate("LABEL_ROBBER_BARON_SHORT_NAME"))
     self.UI.setAttribute("CultTilesLabel", "text", translate("Shrines"))
-    self.UI.setAttribute("CatapultExpansionLabel", "text", "7. " .. translate("The Catapult"))
-    self.UI.setAttribute("CatapultTilesLabel", "text", translate("LABEL_TILES"))
-    self.UI.setAttribute("CatapultKnockOutLabel", "text", translate("Knock Out"))
-    self.UI.setAttribute("CatapultSeductionLabel", "text", translate("Seduction"))
-    self.UI.setAttribute("CatapultTargetLabel", "text", translate("Target"))
-    self.UI.setAttribute("CatapultCatchLabel", "text", translate("Catch"))
     self.UI.setAttribute("BCnBExpansionLabel", "text", "8. " .. translate("Bridges, Castles, & Bazaars"))
     self.UI.setAttribute("BCnBTilesLabel", "text", translate("LABEL_TILES"))
     self.UI.setAttribute("BCnBBridgesLabel", "text", translate("Bridges"))
@@ -362,6 +375,11 @@ function initializeControlPanelPage()
     self.UI.setAttribute("HnSShepherdLabel", "text", translate("Shepherd"))
     self.UI.setAttribute("HnSHillsLabel", "text", translate("Hills"))
     self.UI.setAttribute("HnSVineyardsLabel", "text", translate("Vineyards"))
+    self.UI.setAttribute("BigTopExpansionLabel", "text", "10. " .. translate("Under the Big Top"))
+    self.UI.setAttribute("BigTopTilesLabel", "text", translate("LABEL_TILES"))
+    self.UI.setAttribute("BigTopRingmasterLabel", "text", translate("Ringmaster"))
+    self.UI.setAttribute("BigTopBigTopsLabel", "text", translate("Big Tops"))
+    self.UI.setAttribute("BigTopAcrobatsLabel", "text", translate("Acrobats"))
     self.UI.setAttribute("PreviousPageLabel", "text", translate("LABEL_PREVIOUS_PAGE"))
     self.UI.setAttribute("NextPageLabel", "text", translate("LABEL_NEXT_PAGE"))
 
@@ -381,33 +399,32 @@ function initializeControlPanelPage()
     initializeCheckbox(COLUMN_5, ROW_2, 'KnRBRobber', translate("TOOLTIP_ROBBER_BARON"))
     initializeCheckbox(COLUMN_6, ROW_2, 'CultTiles', translate("TOOLTIP_SHRINE"))
 
---The Catapult
-    -- initializeAllCheckbox(COLUMN_1, ROW_3, 'CatapultAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
-    initializeCheckbox(COLUMN_2, ROW_3, 'CatapultTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 12}}))
-    -- initializeCheckbox(COLUMN_3, ROW_3, 'CatapultKnockOut', nil)
-    -- initializeCheckbox(COLUMN_4, ROW_3, 'CatapultSeduction', nil)
-    -- initializeCheckbox(COLUMN_5, ROW_3, 'CatapultTarget', nil)
-    -- initializeCheckbox(COLUMN_6, ROW_3, 'CatapultCatch', nil)
-
 --Bridges, Castles, and Bazaars
-    initializeAllCheckbox(COLUMN_1, ROW_4, 'BCnBAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
-    initializeCheckbox(COLUMN_2, ROW_4, 'BCnBTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 12}}))
+    initializeAllCheckbox(COLUMN_1, ROW_3, 'BCnBAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
+    initializeCheckbox(COLUMN_2, ROW_3, 'BCnBTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 12}}))
 
     --Bridges
-    initializeCounter('BCnBBridges', COLUMN_3, BUTTON_HEIGHT, ROW_4, "TOOLTIP_BRIDGES", 'BCnBNumBridges')
+    initializeCounter('BCnBBridges', COLUMN_3, BUTTON_HEIGHT, ROW_3, "TOOLTIP_BRIDGES", 'BCnBNumBridges')
 
     --Castles
-    initializeCounter('BCnBCastles', COLUMN_4, BUTTON_HEIGHT, ROW_4, "TOOLTIP_CASTLES", 'BCnBNumCastles')
+    initializeCounter('BCnBCastles', COLUMN_4, BUTTON_HEIGHT, ROW_3, "TOOLTIP_CASTLES", 'BCnBNumCastles')
 
     --Bazaars
-    initializeCheckbox(COLUMN_5, ROW_4, 'BCnBBazaars', translate("TOOLTIP_BAZAARS"))
+    initializeCheckbox(COLUMN_5, ROW_3, 'BCnBBazaars', translate("TOOLTIP_BAZAARS"))
 
 --Hills & Sheep
-    initializeAllCheckbox(COLUMN_1, ROW_5, 'HnSAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
-    initializeCheckbox(COLUMN_2, ROW_5, 'HnSTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 18}}))
-    initializeCheckbox(COLUMN_3, ROW_5, 'HnSShepherd', translate("TOOLTIP_SHEPHERD"))
-    initializeCheckbox(COLUMN_4, ROW_5, 'HnSHills', translate("TOOLTIP_HILL"))
-    initializeCheckbox(COLUMN_5, ROW_5, 'HnSVineyards', translate("TOOLTIP_VINEYARD"))
+    initializeAllCheckbox(COLUMN_1, ROW_4, 'HnSAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
+    initializeCheckbox(COLUMN_2, ROW_4, 'HnSTiles', translate({"TOOLTIP_NUM_TILES", {'{n1}', 18}}))
+    initializeCheckbox(COLUMN_3, ROW_4, 'HnSShepherd', translate("TOOLTIP_SHEPHERD"))
+    initializeCheckbox(COLUMN_4, ROW_4, 'HnSHills', translate("TOOLTIP_HILL"))
+    initializeCheckbox(COLUMN_5, ROW_4, 'HnSVineyards', translate("TOOLTIP_VINEYARD"))
+
+--Under the Big Top (not implemented yet)
+    -- initializeAllCheckbox(COLUMN_1, ROW_5, 'BigTopAll', translate("TOOLTIP_ENABLE_ALL"), AllCheckboxButtonGroups)
+    -- initializeCheckbox(COLUMN_2, ROW_5, 'BigTopTiles', nil)
+    -- initializeCheckbox(COLUMN_3, ROW_5, 'BigTopRingmaster', nil)
+    -- initializeCheckbox(COLUMN_4, ROW_5, 'BigTopBigTops', nil)
+    -- initializeCheckbox(COLUMN_5, ROW_5, 'BigTopAcrobats', nil)
 end
 
 function localizeUI(language)
@@ -415,9 +432,9 @@ function localizeUI(language)
         --ControlPanelExpansionLabel
         self.UI.setAttribute("AnMExpansionLabel", "fontSize", 48)
         self.UI.setAttribute("CKnRExpansionLabel", "fontSize", 56)
-        self.UI.setAttribute("CatapultExpansionLabel", "fontSize", 56)
         self.UI.setAttribute("BCnBExpansionLabel", "fontSize", 56)
         self.UI.setAttribute("HnSExpansionLabel", "fontSize", 56)
+        self.UI.setAttribute("BigTopExpansionLabel", "fontSize", 56)
         --ControlPanelItemLabel
         self.UI.setAttribute("AnMTilesLabel", "fontSize", 40)
         self.UI.setAttribute("AnMAbbeyLabel", "fontSize", 40)
@@ -429,11 +446,6 @@ function localizeUI(language)
         self.UI.setAttribute("KnRBKingLabel", "fontSize", 40)
         self.UI.setAttribute("KnRBRobberBaronLabel", "fontSize", 40)
         self.UI.setAttribute("CultTilesLabel", "fontSize", 40)
-        self.UI.setAttribute("CatapultTilesLabel", "fontSize", 40)
-        self.UI.setAttribute("CatapultKnockOutLabel", "fontSize", 40)
-        self.UI.setAttribute("CatapultSeductionLabel", "fontSize", 40)
-        self.UI.setAttribute("CatapultTargetLabel", "fontSize", 40)
-        self.UI.setAttribute("CatapultCatchLabel", "fontSize", 40)
         self.UI.setAttribute("BCnBTilesLabel", "fontSize", 40)
         self.UI.setAttribute("BCnBBridgesLabel", "fontSize", 40)
         self.UI.setAttribute("BCnBCastlesLabel", "fontSize", 40)
@@ -442,11 +454,14 @@ function localizeUI(language)
         self.UI.setAttribute("HnSShepherdLabel", "fontSize", 40)
         self.UI.setAttribute("HnSHillsLabel", "fontSize", 40)
         self.UI.setAttribute("HnSVineyardsLabel", "fontSize", 40)
+        self.UI.setAttribute("BigTopTilesLabel", "fontSize", 40)
+        self.UI.setAttribute("BigTopRingmasterLabel", "fontSize", 40)
+        self.UI.setAttribute("BigTopBigTopsLabel", "fontSize", 40)
+        self.UI.setAttribute("BigTopAcrobatsLabel", "fontSize", 40)
         --ControlPanelPageLabel
         self.UI.setAttribute("NextPageLabel", "width", 310)
     end
     if language == 'ru-RU' then
-        self.UI.setAttribute("CatapultSeductionLabel", "fontSize", 50)
         self.UI.setAttribute("HnSVineyardsLabel", "fontSize", 50)
     end
 end
@@ -481,20 +496,13 @@ function onAllButtonToggle(sPlayer, key)
                 setCheckboxCounter(key, key == 'BCnBBridges' and 'BCnBNumBridges' or 'BCnBNumCastles')
             end
         else
-            local valid = true
-            --Don't allow starting CityOfCarcassonne tile to be selected with all if there is
-            --already a selected starting tile that is incompatible
-            if key == 'StartingTileCoC' and value == true then
-                if not isCompatibleStartingTile('StartingTileCoC') then
-                    valid = false
-                    allChecked = false
-                    printToColor(translate("MESSAGE_BASE_STARTING_TILE_NOT_COMPATIBLE_WITH_COC"), sPlayer, ERROR_COLOR)
-                end
+            --the City of Carcassonne replaces a selected starting tile that cannot be combined with it
+            if key == 'StartingTileCoC' and value == true and not isCompatibleStartingTile('StartingTileCoC') then
+                printToColor(translate("MESSAGE_BASE_STARTING_TILE_NOT_COMPATIBLE_WITH_COC"), sPlayer, ERROR_COLOR)
+                removeIncompatibleStartingTiles('StartingTileCoC')
             end
-            if valid then
-              self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = label})
-              Global.call('setControlPanelState', {key = key, value = value})
-            end
+            self.editButton({index = btnIDs[getCheckboxButtonKey(key)], label = label})
+            Global.call('setControlPanelState', {key = key, value = value})
         end
     end
     if allChecked then
@@ -548,35 +556,6 @@ end
 
 function onCultTilesToggle(Object, sPlayer)
     onCheckboxToggle(sPlayer, 'CultTiles', AllCheckboxButtonGroups)
-end
-
-function onCatapultAllToggle(Object, sPlayer)
-    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
-    --onAllButtonToggle(sPlayer, 'CatapultAll')
-end
-
-function onCatapultTilesToggle(Object, sPlayer)
-    onCheckboxToggle(sPlayer, 'CatapultTiles', AllCheckboxButtonGroups)
-end
-
-function onCatapultKnockOutToggle(Object, sPlayer)
-    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
-    --onCheckboxToggle(sPlayer, 'CatapultKnockOut', AllCheckboxButtonGroups)
-end
-
-function onCatapultSeductionToggle(Object, sPlayer)
-    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
-    --onCheckboxToggle(sPlayer, 'CatapultSeduction', AllCheckboxButtonGroups)
-end
-
-function onCatapultTargetToggle(Object, sPlayer)
-    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
-    --onCheckboxToggle(sPlayer, 'CatapultTarget', AllCheckboxButtonGroups)
-end
-
-function onCatapultCatchToggle(Object, sPlayer)
-    printToColor(translate("MESSAGE_CATAPULT_NOT_IMPLEMENTED"), sPlayer, ERROR_COLOR)
-    --onCheckboxToggle(sPlayer, 'CatapultCatch', AllCheckboxButtonGroups)
 end
 
 function onBCnBAllToggle(Object, sPlayer)

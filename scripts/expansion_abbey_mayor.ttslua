@@ -1,7 +1,57 @@
 --Encapsulate the behavior of the Abbey and Mayor expansion (AnM)
 
+-- private functions
+local AnMHasAvailableWagonFeature, AnMInitializeAdditionalPlayerStats, AnMIsValidWagonLocation, AnMReplaceFinishedWagons, AnMSetWagonOwner
+
 local wagonFeatures = {}
+--where each scored wagon stood: {x, z} of its tile (Carcassonne II rules: it moves at most one tile away)
+local wagonTiles = {}
 local newBarn = nil
+
+--the feature map positions of a tile, including its special features (cloisters, ...)
+local function AnMTilePositions(x, z)
+    local positions = {}
+    local specialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[x][z].tile_guid)).specialFeatures
+    if specialFeatures ~= nil then
+        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+            if specialFeature[3] ~= nil then
+                table.insert(positions, specialFeatureNum + 12)
+            end
+        end
+    end
+    for featureMapPosition = 1, 12 do
+        table.insert(positions, featureMapPosition)
+    end
+    return positions
+end
+
+--the features the scored wagon of player may move to (before checking they are unfinished and unoccupied), or nil.
+--Carcassonne II (house rule Wagon crosses fields, on by default): any feature on the wagon's tile or on the 8 tiles around it.
+--1st edition: the features directly connected to the scored feature.
+local function AnMWagonCandidateFeatures(player)
+    local wagonFeatureNum = wagonFeatures[player]
+    if wagonFeatureNum == nil then return nil end
+    local tile = wagonTiles[player]
+    if not controlPanelSettings['AnMWagonCrossesFields'] or tile == nil then
+        if linkedFeatures['Road Intersection'][wagonFeatureNum] == nil then return nil end
+        return table.shallow_copy(linkedFeatures['Road Intersection'][wagonFeatureNum])
+    end
+    local candidates = {}
+    for x = tile.x - 1, tile.x + 1 do
+        for z = tile.z - 1, tile.z + 1 do
+            if tileGridOccupied(x, z) then
+                for _, featureMapPosition in ipairs(AnMTilePositions(x, z)) do
+                    local featureNum = getFeatureNumAt(x, z, featureMapPosition)
+                    if featureNum ~= nil and featureNum ~= wagonFeatureNum and featureList[featureNum] ~= nil and
+                       featureList[featureNum].nameOfFeature ~= 'Field' then
+                        candidates[featureNum] = true
+                    end
+                end
+            end
+        end
+    end
+    return candidates
+end
 
 --Player scoring data specific to expansion
 function AnMInitializeAdditionalPlayerStats(player)
@@ -10,15 +60,11 @@ function AnMInitializeAdditionalPlayerStats(player)
     end
 end
 
---Clear data for the start of the next player's turn
-function AnMBeginTurn()
-    wagonFeatures = {}
-    newBarn = nil
-end
-
 function AnMSetWagonOwner(follower, featureNum)
     if follower.getVar('figureName') == "Wagon" then
         wagonFeatures[follower.getVar('owner')] = featureNum
+        local x, z = getFigureTileLocation(follower)
+        wagonTiles[follower.getVar('owner')] = {x = x, z = z}
     end
 end
 
@@ -31,47 +77,48 @@ function AnMCheckReplaceFinishedWagons(newFigure, featureNum, player)
     if not AnMIsValidWagonLocation(newFigure, featureNum, player, true) then
         return false
     end
+    --Carcassonne II: the wagon stands on its own tile or on one of the 8 tiles around it
+    local wagonTile = wagonTiles[player]
+    if controlPanelSettings['AnMWagonCrossesFields'] and wagonTile ~= nil then
+        local x, z = getFigureTileLocation(newFigure)
+        if math.abs(x - wagonTile.x) > 1 or math.abs(z - wagonTile.z) > 1 then
+            allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON_TOO_FAR"}, player)
+            return false
+        end
+    end
 
     --Keep track of the wagon moves done by the player
-    if additionalPlayerStats[player]['Wagon Moves'] ~= nil then
-        additionalPlayerStats[player]['Wagon Moves'] = additionalPlayerStats[player]['Wagon Moves'] + 1
-    end
+    statsCount(player, 'Wagon Moves')
 
     wagonFeatures[player] = nil
     return true
 end
 
 function AnMReplaceFinishedWagons()
-    while true do
-        if currentMiniTurn == nil then
-            currentMiniTurn = currentPlayer
-        else
-            currentMiniTurn = currentMiniTurn + 1
-            if currentMiniTurn > #activePlayers then currentMiniTurn = 1 end
-            if currentMiniTurn == currentPlayer then break end
-        end
-        local player = activePlayers[currentMiniTurn]
+    while miniTurnNextPlayer() do
+        local player = actingPlayer()
         if wagonFeatures[player] ~= nil then
-            if AnMHasAvailableWagonFeature(wagonFeatures[player]) then
+            if AnMHasAvailableWagonFeature(player) then
                 allGameMessage({"MESSAGE_WAGON_PROMPT", {'{p1}', getPlayerOwnerName(player)}}, player_color_tints[player], player)
                 local labelButtonParam = {
                    index = 1, label = translate("BUTTON_LABEL_PROMPT_REPLACE_WAGON"), click_function = 'doNothing',
-                   position = {x=0, y=FLOATING_BUTTON_HEIGHT, z=1.8}, width = 0, height=0, font_size = 200, function_owner = nil
+                   position = {x=0, y=figurePromptHeight(), z=1.8}, width = 0, height=0, font_size = 200, function_owner = nil
                 }
                 local skipFigureButtonParam = {
                    index = 2, label = translate("BUTTON_LABEL_SKIP_WAGON"), click_function = 'AnMSkipWagonButton',
-                   position = {x=0, y=FLOATING_BUTTON_HEIGHT, z=2.5}, width = 1400, height=600, font_size = 200, function_owner = nil
+                   position = {x=0, y=figurePromptHeight(), z=2.5}, width = 1400, height=600, font_size = 200, function_owner = nil
                 }
                 createNormalizedArbitraryButton({x=-lastPlacedTileX * TILE_SPACING + MIDDLE_OFFSET.x, y=TABLE_SURFACE_Y, z=lastPlacedTileZ * TILE_SPACING - MIDDLE_OFFSET.z}, labelButtonParam, true)
                 createNormalizedArbitraryButton({x=-lastPlacedTileX * TILE_SPACING + MIDDLE_OFFSET.x, y=TABLE_SURFACE_Y, z=lastPlacedTileZ * TILE_SPACING - MIDDLE_OFFSET.z}, skipFigureButtonParam, true)
+                --the wagon may move to any tile
+                runHooks('figurePromptShown', true)
                 return false
             else
-                wagonFeatures[activePlayers[currentMiniTurn]] = nil
+                wagonFeatures[player] = nil
                 allGameMessage({"MESSAGE_WAGON_NO_FEATURES", {'{p1}', getPlayerOwnerName(player)}}, player_color_tints[player], player)
             end
         end
     end
-    currentMiniTurn = nil
     return true
 end
 
@@ -79,33 +126,36 @@ function AnMIsValidWagonLocation(newFigure, featureNum, player, verbose)
     local nameOfFeature = featureList[featureNum].nameOfFeature
     local numOpenings = featureList[featureNum].numOpenings
     if nameOfFeature == 'River' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_FIGURE_ON_RIVER"}, activePlayers[currentMiniTurn]) end
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_FIGURE_ON_RIVER"}, actingPlayer()) end
         return false
     end
     if nameOfFeature == 'Carcassonne' or string.sub(nameOfFeature,1,8) == 'Quarter-' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_NOT_ALLOWED"}, activePlayers[currentMiniTurn]) end
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_COC_NOT_ALLOWED"}, actingPlayer()) end
         return false
     end
     if nameOfFeature == 'Field' then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON"}, activePlayers[currentMiniTurn]) end
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON"}, actingPlayer()) end
         return false
     end
     if nameOfFeature == 'Road' and controlPanelSettings['BaseDisableRoads'] then
-        if verbose then allErrorMessage({"Invalid Location: Roads are disabled via the house rules."}, activePlayers[currentMiniTurn]) end
+        if verbose then allErrorMessage({"Invalid Location: Roads are disabled via the house rules."}, actingPlayer()) end
         return false
     end
     if nameOfFeature == 'City' and controlPanelSettings['BaseDisableCities'] then
-        if verbose then allErrorMessage({"Invalid Location: Cities are disabled via the house rules."}, activePlayers[currentMiniTurn]) end
+        if verbose then allErrorMessage({"Invalid Location: Cities are disabled via the house rules."}, actingPlayer()) end
         return false
     end
     if nameOfFeature == 'Cloister' and controlPanelSettings['BaseDisableCloisters'] then
-        if verbose then allErrorMessage({"Invalid Location: Cloisters are disabled via the house rules."}, activePlayers[currentMiniTurn]) end
+        if verbose then allErrorMessage({"Invalid Location: Cloisters are disabled via the house rules."}, actingPlayer()) end
         return false
     end
 
-    local wagonFeatureNum = wagonFeatures[activePlayers[currentMiniTurn]]
-    if linkedFeatures['Road Intersection'][wagonFeatureNum] == nil or linkedFeatures['Road Intersection'][wagonFeatureNum][featureNum] ~= true then
-        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON_NOT_CONNECTED"}, activePlayers[currentMiniTurn]) end
+    local candidates = AnMWagonCandidateFeatures(actingPlayer())
+    if candidates == nil or candidates[featureNum] ~= true then
+        if verbose then
+            local message = controlPanelSettings['AnMWagonCrossesFields'] and "MESSAGE_INVALID_LOCATION_WAGON_TOO_FAR" or "MESSAGE_INVALID_LOCATION_WAGON_NOT_CONNECTED"
+            allErrorMessage({message}, actingPlayer())
+        end
         return false
     end
 
@@ -117,7 +167,7 @@ function AnMIsValidWagonLocation(newFigure, featureNum, player, verbose)
                     local closestFeatureMapPosition = findClosestPosition(xIndex, zIndex, xPosition, zPosition)
                     local followerFeatureNum = getFeatureNumAt(xIndex, zIndex, closestFeatureMapPosition)
                     if followerFeatureNum == featureNum then
-                        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_FEATURE_ALREADY_OCCUPIED"}, activePlayers[currentMiniTurn]) end
+                        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_FEATURE_ALREADY_OCCUPIED"}, actingPlayer()) end
                         return false
                     end
                 end
@@ -125,13 +175,13 @@ function AnMIsValidWagonLocation(newFigure, featureNum, player, verbose)
         end
         return true
     end
-    if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON_ALREADY_COMPLETE"}, activePlayers[currentMiniTurn]) end
+    if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON_ALREADY_COMPLETE"}, actingPlayer()) end
     return false
 end
 
-function AnMHasAvailableWagonFeature(wagonFeatureNum)
-    if linkedFeatures['Road Intersection'][wagonFeatureNum] == nil then return false end
-    local linkedRoadFeatures = table.shallow_copy(linkedFeatures['Road Intersection'][wagonFeatureNum])
+function AnMHasAvailableWagonFeature(player)
+    local linkedRoadFeatures = AnMWagonCandidateFeatures(player)
+    if linkedRoadFeatures == nil then return false end
 
     --trim the features that are already complete
     for linkedFeatureNum, _ in pairs(linkedRoadFeatures) do
@@ -184,7 +234,7 @@ end
 function AnMSkipWagonButton(object, sPlayer)
     if checkGameButtonPrivileges(sPlayer) then
         clearArbitraryButtons()
-        wagonFeatures[activePlayers[currentMiniTurn]] = nil
+        wagonFeatures[actingPlayer()] = nil
         if AnMReplaceFinishedWagons() then
             return nextState('next')
         end
@@ -193,13 +243,11 @@ end
 
 function AnMShowWagonFeatureMarkers(newFigure, player)
     local locationMarkers = {}
-    local wagonFeatureNum = wagonFeatures[player]
-    if linkedFeatures['Road Intersection'][wagonFeatureNum] == nil then
+    local linkedRoadFeatures = AnMWagonCandidateFeatures(player)
+    if linkedRoadFeatures == nil then
         allGameMessage("ERROR: There is no valid location to put this figure. Something went horribly wrong. Tell the dev.", NEUTRAL_COLOR)
         return nil
     end
-
-    local linkedRoadFeatures = table.shallow_copy(linkedFeatures['Road Intersection'][wagonFeatureNum])
 
     --trim the features that are already complete
     for linkedFeatureNum, _ in pairs(linkedRoadFeatures) do
@@ -224,23 +272,12 @@ function AnMShowWagonFeatureMarkers(newFigure, player)
         end
     end
 
+    --Carcassonne II: the wagon may only stand on the tiles around it (a feature may reach further)
+    local wagonTile = controlPanelSettings['AnMWagonCrossesFields'] and wagonTiles[player] or nil
     for x, tileColumn in pairs(tileGrid) do
         for z, tileLocation in pairs(tileColumn) do
-            local positionsToVisit = {}
-            local tileData = getTileDataForTile(getObjectFromGUID(tileLocation.tile_guid))
-            local specialFeatures = tileData.specialFeatures
-            if specialFeatures ~= nil then
-                for specialFeatureNum, specialFeature in pairs(specialFeatures) do
-                    if specialFeature[3] ~= nil then
-                        table.insert(positionsToVisit, specialFeatureNum+12)
-                    end
-                end
-            end
-            for featureMapPosition=1, 12 do
-                table.insert(positionsToVisit, featureMapPosition)
-            end
-
-            for _, featureMapPosition in ipairs(positionsToVisit) do
+            local inRange = wagonTile == nil or (math.abs(x - wagonTile.x) <= 1 and math.abs(z - wagonTile.z) <= 1)
+            for _, featureMapPosition in ipairs(inRange and AnMTilePositions(x, z) or {}) do
                 local featureNum = getFeatureNumAt(x, z, featureMapPosition)
                 if linkedRoadFeatures[featureNum] ~= nil then
                     if AnMIsValidWagonLocation(newFigure, featureNum, player, false) then
@@ -257,15 +294,6 @@ end
 
 function AnMSetNewBarn(figure)
     newBarn = figure.getGUID()
-end
-
-function AnMIsNewBarn(figure)
-    local isbarn = newBarn ~= nil and figure.getGUID() == newBarn
-    return isbarn
-end
-
-function AnMClearNewBarn()
-    newBarn = nil
 end
 
 --checks if this position is on a corner or 4 tiles containing nothing but fields
@@ -338,14 +366,35 @@ function AnMIsValidBarnLocation(closestFeatureMapPosition, xIndex, zIndex)
     return valid
 end
 
---Restore any saved data from AnM expansion
-function AnMLoadData(saved_data)
+addHook('loadData', function(saved_data)
     wagonFeatures = saved_data.wagonFeatures
+    wagonTiles = saved_data.wagonTiles or {}
     newBarn = saved_data.newBarn
-end
-
---Save data from InC expansion
-function AnMSaveData(saved_data)
+end)
+addHook('saveData', function(saved_data)
     saved_data.wagonFeatures = wagonFeatures
+    saved_data.wagonTiles = wagonTiles
     saved_data.newBarn = newBarn
-end
+end)
+addHook('initializeAdditionalPlayerStats', AnMInitializeAdditionalPlayerStats)
+--Clear data for the start of the next player's turn
+addHook('beginTurn', function()
+    wagonFeatures = {}
+    wagonTiles = {}
+    newBarn = nil
+end)
+--a scored wagon may move on to a connected feature
+addHook('followerScored', AnMSetWagonOwner)
+--true (once) if figure is the barn placed this turn: it scores the field before the followers are gone
+addHook('consumeNewBarn', function(figure)
+    if newBarn ~= nil and figure.getGUID() == newBarn then
+        newBarn = nil
+        return true
+    end
+end)
+
+onState('replace finished wagons', function()
+    if AnMReplaceFinishedWagons() then
+        return nextState('next')
+    end
+end)

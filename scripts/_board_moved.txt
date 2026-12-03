@@ -1,0 +1,242 @@
+--tileConnectsToSide
+-- params:
+--  obj: tile 1
+--  int: rotation 1 (rotation of the tile)
+--  int: which side of the first tile is being checked
+--  obj: tile 2
+--  int: rotation 2
+-- returns:
+--  bool: true if they match
+function tileConnectsToSide(t1, r1, n1, t2, r2)
+    local t1Data = getTileDataForTile(t1)
+    local t2Data = getTileDataForTile(t2)
+    s1 = t1Data.sides[(3 + n1 - r1) % 4 + 1]
+    s2 = t2Data.sides[(3 + n1 - r2 + TILE_180_ROTATION) % 4 + 1]
+    --debugMessage(2, "s1(" .. (3 + n1 - r1) % 4 + 1 .. "): " .. s1 .. " s2(" .. (3 + n1 - r2 + TILE_180_ROTATION) % 4 + 1 .. "): " .. s2)
+    if s1 == 'Abbey' or s2 == 'Abbey' then return true end
+
+    local splits1 = string.split(s1, "/")
+    if #splits1 == 1 then
+        if s1 == s2 then return true else return false end
+    else
+        local splits2 = string.split(s2, "/")
+        if #splits2 == 1 then return false end
+        if splits1[1] == splits2[2] and splits1[2] == splits2[1] then return true else return false end
+    end
+end
+
+--tileGridOccupied
+-- params:
+--  int: x grid index
+--  int: z grid index
+-- returns:
+--  bool: true if occupied
+function tileGridOccupied(x, z)
+    if tileGrid[x] == nil or tileGrid[x][z] == nil then return false else return true end
+end
+
+--How a figure placed at this position should be rotated
+function getPositionYawRotation(position, figureYRotation)
+    if position < 5 then return (position - 1 + TILE_STANDARD_ROTATION) * 90
+    elseif position < 13 then return (math.floor((position - 5) / 2) + TILE_STANDARD_ROTATION) * 90
+    else return figureYRotation + (TILE_STANDARD_ROTATION * 90) end
+end
+
+
+
+--returns the x and z index of the tile that the figure is on, as well as the relative x and z position within that tile's area
+function getFigureTileLocation(figure)
+    local xIndex = math.floor((figure.getPosition().x + MIDDLE_OFFSET.x + TILE_SPACING / 2) / TILE_SPACING)
+    local zIndex = math.floor((figure.getPosition().z + MIDDLE_OFFSET.z + TILE_SPACING / 2) / TILE_SPACING)
+    local xPosition = (figure.getPosition().x + MIDDLE_OFFSET.x) / TILE_SPACING
+    local zPosition = (figure.getPosition().z + MIDDLE_OFFSET.z) / TILE_SPACING
+    xPosition = xPosition - xIndex
+    zPosition = zPosition - zIndex
+    --height of the figure, used by findClosestPosition/findClosestTilePosition (called right after this) to tell
+    --a figure standing on a bridge from one under it (Bridges, Castles & Bazaars)
+    lastFigureTileLocationY = figure.getPosition().y
+    return xIndex, zIndex, xPosition, zPosition
+end
+
+--wrapper for findClosestPosition, which rotates given coordinates to be aligned with a tile before getting the closestPosition
+function findClosestTilePosition(xIndex, zIndex, xPosition, zPosition)
+    --debugMessage(3, "finding closest feature for object at x:" .. xPosition .. " z:" .. zPosition .. " for rotation:" .. rotation)
+    local tileRotation = tileGrid[xIndex][zIndex].rotation
+    local rotatedXPosition, rotatedZPosition = rotateCoordinates(xPosition, zPosition, ((tileRotation + TILE_STANDARD_ROTATION - 1) % 4) + 1)
+
+    --a follower standing on a bridge is on the bridge's road, not on the feature under it (Bridges, Castles & Bazaars)
+    local bridgePosition = BCnBBridgePositionAt(tileGrid[xIndex][zIndex].tile_guid, rotatedXPosition, rotatedZPosition)
+    if bridgePosition ~= nil then return bridgePosition end
+
+    local position = 1
+    local closestPosition = 1
+    local closestDistance = 999 --presumably every position should be closer than this
+
+    local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
+    for a = 0, 1 do -- a==0 is for quadrants, a==1 is for octants
+        for side = 1, 4 do
+            for j = 0, a do -- should do 1 loop for quadrants, 2 loops for octants
+                if tileData.ignoredFeatures == nil or not table.contains(tileData.ignoredFeatures, position) then
+                    local x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, 5 - side)
+                    local distance = (rotatedXPosition - x) * (rotatedXPosition - x) + (rotatedZPosition - z) * (rotatedZPosition - z)
+                    --debugMessage(3, "compare to position " .. position .. ": x: " .. x .. " z: " .. z .. " distance: " .. distance)
+                    if distance < closestDistance then
+                        closestPosition = position
+                        closestDistance = distance
+                    end
+                end
+                position = position + 1
+            end
+        end
+    end
+    local specialFeatures = tileData.specialFeatures
+    if specialFeatures ~= nil then
+        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+            if specialFeature[3] ~= nil then
+                local specialFeatureLocationX, specialFeatureLocationZ = rotateCoordinates(specialFeature[3][1], specialFeature[3][2], (TILE_STANDARD_ROTATION - 1 - tileGrid[xIndex][zIndex].rotation) % 4 + 1)
+                local distance = (xPosition - specialFeatureLocationX) * (xPosition - specialFeatureLocationX) + (zPosition - specialFeatureLocationZ) * (zPosition - specialFeatureLocationZ)
+                if distance < closestDistance then
+                    closestPosition = specialFeatureNum+12
+                    closestDistance = distance
+                end
+            end
+        end
+    end
+    return closestPosition
+end
+
+--findClosestPosition
+-- params:
+--  int: xIndex
+--  int: zIndex
+--  float: xPosition - scaler value of a tile width (-0.5 to 0.5))
+--  float: zPosition - scaler value of a tile height (-0.5 to 0.5))
+-- returns:
+--  int: 1-4 for quadrants, 5-12 for octants, 13.. for additional features
+function findClosestPosition(xIndex, zIndex, xPosition, zPosition)
+    --debugMessage(3, "finding closest feature for object at x:" .. xPosition .. " z:" .. zPosition .. " for rotation:" .. rotation)
+
+    --a follower standing on a bridge is on the bridge's road, not on the feature under it (Bridges, Castles & Bazaars)
+    local bridgePosition = BCnBBridgeFeatureMapPositionAt(xIndex, zIndex, xPosition, zPosition)
+    if bridgePosition ~= nil then return bridgePosition end
+
+    local position = 1
+    local closestPosition = 1
+    local closestDistance = 999 --presumably every position should be closer than this
+
+    local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
+    for a = 0, 1 do -- a==0 is for quadrants, a==1 is for octants
+        for side = 1, 4 do
+            for j = 0, a do -- should do 1 loop for quadrants, 2 loops for octants
+                if tileData.ignoredFeatures == nil or not table.contains(tileData.ignoredFeatures, position) then
+                    local x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, 5 - side)
+                    local distance = (xPosition - x) * (xPosition - x) + (zPosition - z) * (zPosition - z)
+                    --debugMessage(3, "compare to position " .. position .. ": x: " .. x .. " z: " .. z .. " distance: " .. distance)
+                    if distance < closestDistance then
+                        closestPosition = position
+                        closestDistance = distance
+                    end
+                end
+                position = position + 1
+            end
+        end
+    end
+    local specialFeatures = tileData.specialFeatures
+    if specialFeatures ~= nil then
+        for specialFeatureNum, specialFeature in pairs(specialFeatures) do
+            if specialFeature[3] ~= nil then
+                local specialFeatureLocationX, specialFeatureLocationZ = rotateCoordinates(specialFeature[3][1], specialFeature[3][2], (TILE_STANDARD_ROTATION - 1 - tileGrid[xIndex][zIndex].rotation) % 4 + 1)
+                local distance = (xPosition - specialFeatureLocationX) * (xPosition - specialFeatureLocationX) + (zPosition - specialFeatureLocationZ) * (zPosition - specialFeatureLocationZ)
+                if distance < closestDistance then
+                    closestPosition = specialFeatureNum+12
+                    closestDistance = distance
+                end
+            end
+        end
+    end
+    return closestPosition
+end
+
+function getTileFeatureLocation(feature, tile, rotation)
+    local x, z
+    if feature < 13 then
+        local a, side, j
+        if feature < 5 then
+            side = feature
+            a = 0
+            j = 0
+        else
+            side = math.floor((feature - 3) / 2)
+            a = 1
+            j = (feature - 3) % 2
+        end
+        x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, ((8 + TILE_STANDARD_ROTATION - side - rotation) % 4) + 1)
+    else
+        local tileData = getTileDataForTile(tile)
+        local specialFeatures = tileData.specialFeatures
+        x, z = rotateCoordinates(specialFeatures[feature - 12][3][1], specialFeatures[feature - 12][3][2], (TILE_STANDARD_ROTATION - 1 - rotation) % 4 + 1)
+    end
+    return x, z
+end
+
+function getFeatureLocation(xIndex, zIndex, feature)
+    local x, z
+    if feature < 13 then
+        local a, side, j
+        if feature < 5 then
+            side = feature
+            a = 0
+            j = 0
+        else
+            side = math.floor((feature - 3) / 2)
+            a = 1
+            j = (feature - 3) % 2
+        end
+        x, z = rotateCoordinates((-0.25 + (j * 0.5)) * a, 0.5 - FIGURE_DISTANCE_FROM_EDGE, ((8 - side) % 4) + 1)
+    else
+        local tileData = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid))
+        local specialFeatures = tileData.specialFeatures
+        if specialFeatures ~= nil and specialFeatures[feature - 12][3] ~= nil then
+            specialFeature = specialFeatures[feature - 12]
+            x, z = rotateCoordinates(specialFeature[3][1], specialFeature[3][2], (TILE_STANDARD_ROTATION - 1 - tileGrid[xIndex][zIndex].rotation) % 4 + 1)
+        end
+    end
+    return x, z
+end
+
+--getTileFeatureName
+--
+-- Gets the name of the feature on the tile at the specified position
+--
+-- params:
+--  obj: tile
+--  position: 1-12, 13-...
+-- returns:
+--  string: name
+function getTileFeatureName(tile, position)
+    local tileData = getTileDataForTile(tile)
+    local nameOfFeature
+    if position < 5 then
+        nameOfFeature = tileData.sides[position]
+    elseif position < 13 then
+        local splitSides = string.split(tileData.sides[math.floor((position - 3) / 2)], "/")
+        if #splitSides == 1 then
+            nameOfFeature = splitSides[1]
+            if nameOfFeature == 'Road' or nameOfFeature == 'River' then nameOfFeature = 'Field' end
+        else
+            if position % 2 == 1 then
+                nameOfFeature = splitSides[1]
+            else
+                nameOfFeature = splitSides[2]
+            end
+        end
+    else
+        local specialFeatures = tileData.specialFeatures
+        if specialFeatures[position - 12] ~= nil then
+            nameOfFeature = specialFeatures[position - 12][1]
+        else
+            nameOfFeature = "ERROR: Feature at position " .. position .. " doesn't exist"
+        end
+    end
+    return nameOfFeature
+end

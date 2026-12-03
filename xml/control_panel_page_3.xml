@@ -1,6 +1,6 @@
 <Defaults>
     <Panel class="ControlPanelPage" width="1820" height="2600" position="0.0 0.0 -11.0" rectAlignment="MiddleCenter"/>
-    <Text class="ControlPanelCategoryLabel" fontSize="88" fontStyle="BoldAndItalic" width="1200" height="100" rectAlignment="UpperCenter" alignment="UpperCenter" color="#000000"/>
+    <Text class="ControlPanelCategoryLabel" fontSize="88" fontStyle="Bold" width="1200" height="100" rectAlignment="UpperCenter" alignment="UpperCenter" color="#000000"/>
     <Text class="ControlPanelExpansionLabel" fontSize="72" fontStyle="Bold" width="1200" height="100" rectAlignment="UpperCenter" alignment="UpperCenter" color="#000000"/>
     <Text class="ControlPanelPageLabel" fontSize="34" color="#000000"/>
     <Text class="ControlPanelItemLabel" fontSize="60" rectAlignment="UpperCenter" alignment="UpperCenter" color="#000000"/>
@@ -47,23 +47,6 @@
               </Row>
           </TableLayout>
         </Row>
-        <!-- The Catapult -->
-        <Row class="ControlPanelExpansionLabelRow">
-          <Text id="CatapultExpansionLabel" text="7. The Catapult" class="ControlPanelExpansionLabel"></Text>
-          <Text text="_____________" class="ControlPanelExpansionLabel"></Text>
-        </Row>
-        <Row class="ControlPanelExpansionRow">
-          <TableLayout class="ControlPanelExpansionLayout">
-              <Row>
-                  <Cell></Cell>
-                  <Cell><Text id="CatapultTilesLabel" class="ControlPanelItemLabel" text="Tiles"></Text></Cell>
-                  <Cell><Text id="CatapultKnockOutLabel" class="ControlPanelItemLabel" text="Knock Out"></Text></Cell>
-                  <Cell><Text id="CatapultSeductionLabel" class="ControlPanelItemLabel" text="Seduction"></Text></Cell>
-                  <Cell><Text id="CatapultTargetLabel" class="ControlPanelItemLabel" text="Target"></Text></Cell>
-                  <Cell><Text id="CatapultCatchLabel" class="ControlPanelItemLabel" text="Catch"></Text></Cell>
-              </Row>
-          </TableLayout>
-        </Row>
         <!-- Bridges, Castles, & Bazaars -->
         <Row class="ControlPanelExpansionLabelRow">
           <Text id="BCnBExpansionLabel" text="8. Bridges, Castles, &amp; Bazaars" class="ControlPanelExpansionLabel"></Text>
@@ -93,6 +76,22 @@
                   <Cell><Text id="HnSShepherdLabel" class="ControlPanelItemLabel" text="Shepherd"></Text></Cell>
                   <Cell><Text id="HnSHillsLabel" class="ControlPanelItemLabel" text="Hills"></Text></Cell>
                   <Cell><Text id="HnSVineyardsLabel" class="ControlPanelItemLabel" text="Vineyards"></Text></Cell>
+              </Row>
+          </TableLayout>
+        </Row>
+        <!-- Under the Big Top -->
+        <Row class="ControlPanelExpansionLabelRow">
+          <Text id="BigTopExpansionLabel" text="10. Under the Big Top" class="ControlPanelExpansionLabel"></Text>
+          <Text text="___________________" class="ControlPanelExpansionLabel"></Text>
+        </Row>
+        <Row class="ControlPanelExpansionRow">
+          <TableLayout class="ControlPanelExpansionLayout">
+              <Row>
+                  <Cell></Cell>
+                  <Cell><Text id="BigTopTilesLabel" class="ControlPanelItemLabel" text="Tiles"></Text></Cell>
+                  <Cell><Text id="BigTopRingmasterLabel" class="ControlPanelItemLabel" text="Ringmaster"></Text></Cell>
+                  <Cell><Text id="BigTopBigTopsLabel" class="ControlPanelItemLabel" text="Big Tops"></Text></Cell>
+                  <Cell><Text id="BigTopAcrobatsLabel" class="ControlPanelItemLabel" text="Acrobats"></Text></Cell>
               </Row>
           </TableLayout>
         </Row>

@@ -1,0 +1,129 @@
+--The tile supply: the shuffled deck the tiles are drawn from.
+--When the second to last tile is drawn, TTS destroys the deck even though one tile remains. That tile is found
+--where the deck was and kept here as the final tile, so the rest of the code can treat both cases alike.
+
+local tileStack_GUID = BASE_TILE_STACK_GUID
+local finalTile_GUID = nil
+--where the deck was when it was destroyed, to find the final tile again
+local lastTileStackPosition = nil
+--the tile drawn last; it is not the final tile even if it still lies next to the destroyed deck
+local lastDrawnTile_GUID = nil
+
+--the deck chosen for the game (nil if the game has no shuffled deck)
+function tileSupplySetDeck(guid)
+    tileStack_GUID = guid
+end
+
+function tileSupplyDeckGUID()
+    return tileStack_GUID
+end
+
+--the deck object, or nil once it was used up
+function tileSupplyDeck()
+    if tileStack_GUID == nil then return nil end
+    return getObjectFromGUID(tileStack_GUID)
+end
+
+function tileSupplyHasDeck()
+    return tileSupplyDeck() ~= nil
+end
+
+--the single tile left after the deck was destroyed, or nil
+function tileSupplyFinalTile()
+    if finalTile_GUID == nil then return nil end
+    return getObjectFromGUID(finalTile_GUID)
+end
+
+function tileSupplyIsFinalTile(guid)
+    return finalTile_GUID ~= nil and finalTile_GUID == guid
+end
+
+function tileSupplyIsEmpty()
+    return not tileSupplyHasDeck() and tileSupplyFinalTile() == nil
+end
+
+--number of tiles left to draw
+function tileSupplyCount()
+    local deck = tileSupplyDeck()
+    if deck ~= nil then return deck.getQuantity() end
+    if tileSupplyFinalTile() ~= nil then return 1 end
+    return 0
+end
+
+--where the deck lies (or lay), or nil
+function tileSupplyPosition()
+    local deck = tileSupplyDeck()
+    if deck ~= nil then
+        local pos = deck.getPosition()
+        return {x = pos.x, z = pos.z}
+    end
+    return lastTileStackPosition
+end
+
+--takes a tile out of the supply: from the deck (takeObject with params), or the final tile (not moved)
+function tileSupplyTake(params)
+    local deck = tileSupplyDeck()
+    if deck ~= nil then
+        return deck.takeObject(params)
+    end
+    local tile = tileSupplyFinalTile()
+    finalTile_GUID = nil
+    return tile
+end
+
+--tile was drawn by a script (it is not the tile left behind by the deck)
+function tileSupplyTileDrawn(tile)
+    lastDrawnTile_GUID = tile.getGUID()
+end
+
+--tile was placed on the board: it no longer is the final tile of the supply
+function tileSupplyTilePlaced(tile)
+    if tile.getGUID() == finalTile_GUID then
+        finalTile_GUID = nil
+    end
+end
+
+--if the final tile was not found when the deck was destroyed, look for it again where the deck was
+function tileSupplyFindFinalTile()
+    if not tileSupplyHasDeck() and tileSupplyFinalTile() == nil and lastTileStackPosition ~= nil then
+        finalTile_GUID = nil
+        findRemainingStackTile({x = lastTileStackPosition.x, z = lastTileStackPosition.z, isRiver = false})
+    end
+end
+
+--a deck was destroyed (isRiver: the river deck); its last tile is looked for where it was
+function tileSupplyDeckDestroyed(deck, isRiver)
+    if deck.getGUID() ~= tileStack_GUID and not isRiver then return end
+    local pos = deck.getPosition()
+    if not isRiver then lastTileStackPosition = {x = pos.x, z = pos.z} end
+    --the river stack is only searched a moment later: right now the tile just drawn from it may still lie where the
+    --stack was (not yet held), and it would be taken for the last river tile (the lake would then come too early)
+    if isRiver or not findRemainingStackTile({x = pos.x, z = pos.z, isRiver = isRiver}) then
+        --the remaining card may be spawned a frame after the deck is destroyed, so look again shortly
+        Timer.create({identifier='findRemainingStackTile' .. os.clock(), function_name='findRemainingStackTile', function_owner=nil, parameters={x = pos.x, z = pos.z, isRiver = isRiver}, delay=0.3})
+    end
+end
+
+--finds the single tile left behind when a deck is destroyed and remembers it as the final tile
+--(the river deck's tile goes to the remainingRiverTileFound hook). returns true if found
+function findRemainingStackTile(params)
+    local rad = 0.5
+    for _, obj in ipairs(getAllObjects()) do
+        if isCardObject(obj) and obj.held_by_color == nil and obj.getGUID() ~= lastDrawnTile_GUID and not obj.isSmoothMoving() then
+            local dX = params.x - obj.getPosition().x
+            local dZ = params.z - obj.getPosition().z
+            if dX<rad and dX>-rad and dZ<rad and dZ>-rad then
+                if params.isRiver then
+                    runHooks('remainingRiverTileFound', obj)
+                else
+                    finalTile_GUID = obj.getGUID()
+                end
+                return true
+            end
+        end
+    end
+    return false
+end
+
+addHook('loadData', function(saved_data) finalTile_GUID = saved_data.finalTile_GUID end)
+addHook('saveData', function(toSave) toSave.finalTile_GUID = finalTile_GUID end)

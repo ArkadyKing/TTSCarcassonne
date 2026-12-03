@@ -1,6 +1,11 @@
 --Encapsulate the behavior of the Hills and Sheep expansion (HaS)
 
+-- private functions
+local HaSAddSheepToField, HaSAddSheepToShepherd, HaSAddSheepToTile, HaSCheckForVineyard, HaSCheckTileForHill, HaSClearShepherdButtons, HaSGetActiveSheep, HaSInitializeAdditionalPlayerStats, HaSInitializeScoreSummary, HaSPromptShepherd, HaSShepherdCheckAddedTileFeature
+
 local shepherdAwaitingAction = nil
+--the guid of the tile buried under the hill placed this turn (also kept when a builder places a second tile)
+local buriedTile = nil
 
 --Scoring data specific to expansion
 function HaSInitializeScoreSummary(player)
@@ -16,8 +21,8 @@ function HaSInitializeAdditionalPlayerStats(player)
     end
 end
 
-function HaSCheckForVineyard(player, specialFigures)
-    if not controlPanelSettings['HnSVineyards'] then return end
+function HaSCheckForVineyard(nameOfFeature, player, specialFigures)
+    if nameOfFeature ~= 'Cloister' or not controlPanelSettings['HnSVineyards'] then return end
 
     if specialFigures ~= nil then
         for _, feature in ipairs(specialFigures) do
@@ -34,8 +39,9 @@ function HaSShepherdCheckAddedTileFeature(figure, nameOfFeature)
     end
 end
 
-function HaSShepherdClearAddedTileFeature()
-    shepherdAwaitingAction = nil
+--the guid of the shepherd whose player has to choose between expanding and herding the flock, or nil
+function HaSAwaitingShepherd()
+    return shepherdAwaitingAction
 end
 
 function HaSGetActiveSheep(activeNeutralFigures)
@@ -354,10 +360,8 @@ end
 
 
 function HaSPraiseShepherds()
-    --Slightly different code path if true
-    gReturningShepherds = true
-
-    startLuaCoroutine(self, 'praiseFiguresCoroutine')
+    --the flock was scored: only its field is marked
+    praiseFiguresThen('HaSReturnShepherds', true)
 end
 
 function HaSReturnShepherds()
@@ -405,19 +409,17 @@ function HaSCheckTileForHill()
             if specialFeature[1] == "Hill" then
                 local buriedTile_obj = nil
                 if buriedTile == nil then
-                    local drawPile = getObjectFromGUID(tileStack_GUID)
-                    if drawPile ~= nil then
+                    if tileSupplyHasDeck() then
                         local params = {}
                         params.position = {newTile.getPosition().x, newTile.getPosition().y + 1, newTile.getPosition().z}
                         params.rotation = {0, 180, 180}
-                        buriedTile_obj = drawPile.takeObject(params)
+                        buriedTile_obj = tileSupplyTake(params)
                         buriedTile = buriedTile_obj.getGUID()
-                    elseif finalTile_GUID ~= nil then
-                        buriedTile = finalTile_GUID
-                        buriedTile_obj = getObjectFromGUID(buriedTile)
+                    elseif tileSupplyFinalTile() ~= nil then
+                        buriedTile_obj = tileSupplyTake()
+                        buriedTile = buriedTile_obj.getGUID()
                         local position = {newTile.getPosition().x, newTile.getPosition().y + 1, newTile.getPosition().z}
                         buriedTile_obj.setPositionSmooth(position)
-                        finalTile_GUID = nil
                     else
                         allErrorMessage(({"MESSAGE_HILL_WARNING_NO_TILESTACK"}))
                         return false
@@ -427,6 +429,8 @@ function HaSCheckTileForHill()
                 end
 
                 buriedTile_obj.interactable = false
+                --hook hillTileLifted(tile): the hill tile is lifted to bury a tile under it and falls back in a moment
+                runHooks('hillTileLifted', newTile)
                 newTile.use_gravity = false
                 newTile.interactable = false
                 newTile.setPositionSmooth({newTile.getPosition().x, newTile.getPosition().y + 2, newTile.getPosition().z}, false, false)
@@ -467,16 +471,47 @@ function HaSFinishHillTile(param)
         buriedTile.setLock(true)
         tile.setLock(true)
     end
-    AITileBuried(buriedTile)
+    runHooks('tileBuried', buriedTile)
     return nextState('next')
 end
 
---Restore any saved data from HaS expansion
-function HaSLoadData(saved_data)
+addHook('loadData', function(saved_data)
     shepherdAwaitingAction = saved_data.shepherdAwaitingAction
-end
-
---Save data from HaS expansion
-function HaSSaveData(saved_data)
+    buriedTile = saved_data.buriedTile
+end)
+addHook('saveData', function(saved_data)
     saved_data.shepherdAwaitingAction = shepherdAwaitingAction
-end
+    saved_data.buriedTile = buriedTile
+end)
+addHook('initializeScoreSummary', HaSInitializeScoreSummary)
+addHook('initializeAdditionalPlayerStats', HaSInitializeAdditionalPlayerStats)
+addHook('featureScoredStats', HaSCheckForVineyard)
+addHook('specialFigureExtended', HaSShepherdCheckAddedTileFeature)
+addHook('collectNeutralFigures', HaSGetActiveSheep)
+addHook('clearButtons', HaSClearShepherdButtons)
+addHook('tilePlaced', function()
+    buriedTile = nil
+    shepherdAwaitingAction = nil
+end)
+
+onState('check added tile feature - hill', function()
+    if not HaSCheckTileForHill() then
+        return nextState('next')
+    end
+end)
+
+onState('initialize shepherd', function()
+    clearFigureOptions()
+    HaSAddSheep(getObjectFromGUID(shepherdAwaitingAction))
+end)
+
+onState('initialize shepherd - finish', function()
+    shepherdAwaitingAction = nil
+    return nextState('next')
+end)
+
+onState('post figure event - prompt shepherd', function()
+    if not HaSPromptShepherd() then
+        return nextState('next')
+    end
+end)

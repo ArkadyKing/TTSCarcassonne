@@ -1,5 +1,8 @@
 --Encapsulate the behavior of the Princess and the Dragon expansion (PnD)
 
+-- private functions
+local PnDCheckTile, PnDCheckTileForDragon, PnDCheckTileForMagicPortal, PnDCheckTileForPrincess, PnDCheckTileForVolcano, PnDClearSeducedKnights, PnDClearSeducedKnightsButtons, PnDCreateDragonButtons, PnDDisplaySeducedKnightsButton, PnDDragonLock, PnDFairyClear, PnDFairyEligibleFollowers, PnDFairyHighlight, PnDFairyObject, PnDFairyReward, PnDHighlightIllegalDragonTiles, PnDInitializeScoreSummary, PnDIsDragonAwake, PnDIsDragonMovesRemaining, PnDMoveDragonToTile, PnDTileHasDragon
+
 local fairy_GUID = nil
 local dragon_GUID = nil
 local dragonHasAwaken = false
@@ -34,28 +37,69 @@ function PnDInitializeScoreSummary(player)
     end
 end
 
+--takes the Eastern Dragon (used with the Japanese Buildings monasteries) out of the expansion bag
+--returns its GUID (nil if it is not in the bag) and the new offset
+local function PnDTakeEasternDragon(offset)
+    local bag = getObjectFromGUID(EXPANSION_BAGS['PnD'].guid)
+    local guid = EXPANSION_BAGS['PnD'].contents['PnDEasternDragon'].guid
+    if bag == nil then return nil, offset end
+    local inBag = false
+    for _, item in ipairs(bag.getObjects()) do
+        if item.guid == guid then inBag = true end
+    end
+    if not inBag then return nil, offset end
+    offset = offset + PnDDragon.width / 2
+    neutralItemsLock = true
+    local dragon = bag.takeObject({guid = guid, position = {x = NEUTRAL_ITEMS_LOCATION.x + offset, y = NEUTRAL_ITEMS_LOCATION.y, z = NEUTRAL_ITEMS_LOCATION.z},
+                                   rotation = {0,180,0}, callback_owner = Global, callback = "neutralItemsUnlock"})
+    --set the script while the object is still spawning, like prepareNeutralItemHelper does
+    dragon.setLuaScript("figureName = '" .. PnDDragon.name .. "'")
+    dragon.setName(translate(PnDDragon.name))
+    dragon.use_grid = false
+    dragon.use_snap_points = PnDDragon.use_snap_points
+    offset = offset + PnDDragon.width / 2
+    while neutralItemsLock do
+        coroutine.yield(0)
+    end
+    return dragon.getGUID(), offset
+end
+
 function PnDPrepareNeutralItems(offset)
     if controlPanelSettings['PnDFairy'] then
         fairy_GUID, offset = prepareNeutralItemHelper(PnDFairy, offset)
     end
     if controlPanelSettings['PnDDragon'] then
-        dragon_GUID, offset = prepareNeutralItemHelper(PnDDragon, offset)
+        dragon_GUID = nil
+        if controlPanelSettings['JBTiles'] then
+            dragon_GUID, offset = PnDTakeEasternDragon(offset)
+        end
+        if dragon_GUID == nil then
+            dragon_GUID, offset = prepareNeutralItemHelper(PnDDragon, offset)
+        end
     end
 
     return offset
 end
 
---Find any followers that are on the same tile as the fairy
+function PnDFairyObject()
+    if not controlPanelSettings['PnDFairy'] or fairy_GUID == nil then return nil end
+    return getObjectFromGUID(fairy_GUID)
+end
+
+--Find any followers that are on the same tile as the fairy.
+--A fairy assigned to a follower in a castle (Bridges, Castles & Bazaars) is with the castle followers only.
 --returns a table of gameobjects
 function PnDFairyEligibleFollowers()
     local eligibleFollowers = {}
     local fairy = getObjectFromGUID(fairy_GUID)
+    local castleFigures = BCnBFairyCastleFigures(fairy)
+    if castleFigures ~= nil then return castleFigures end
     if fairy ~= nil then
         local fairyXIndex, fairyZIndex, _, _ = getFigureTileLocation(fairy)
         if tileGridOccupied(fairyXIndex, fairyZIndex) then
             local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
             for _, follower in ipairs(objs) do
-                if table.contains(FOLLOWER_TYPES, follower.getVar('figureName')) then
+                if table.contains(FOLLOWER_TYPES, follower.getVar('figureName')) and not BCnBIsCastleFigure(follower) then
                     local followerXIndex, followerZIndex, _, _ = getFigureTileLocation(follower)
                     if fairyXIndex == followerXIndex and
                      fairyZIndex == followerZIndex then
@@ -72,8 +116,7 @@ function PnDFairyReward()
     local eligibleFollowers = PnDFairyEligibleFollowers()
     for _, eligibleFollower in ipairs(eligibleFollowers) do
         if eligibleFollower ~= nil and eligibleFollower.getVar('owner') == activePlayers[currentPlayer] then
-            local tileStack = getObjectFromGUID(tileStack_GUID)
-            if tileStack == nil and finalTile_GUID == nil then
+            if tileSupplyIsEmpty() then
                 allGameMessage({"MESSAGE_FAIRY_WARNING_NO_TILESTACK"}, NEUTRAL_COLOR)
             else
                 allGameMessage({"MESSAGE_SCORE_FAIRY_IDLE", {'{p1}', getPlayerOwnerName(eligibleFollower.getVar('owner'))}, {'{f1}', eligibleFollower.getName()}}, player_color_tints[eligibleFollower.getVar('owner')])
@@ -87,7 +130,8 @@ function PnDCheckTile(forbiddenZones)
     if controlPanelSettings['PnDDragon'] then
         table.insert(forbiddenZones, dragon_GUID)
     end
-    if controlPanelSettings['PnDFairy'] then
+    --a fairy in a castle is not on a single tile, so it protects no tile
+    if controlPanelSettings['PnDFairy'] and BCnBFairyCastle(getObjectFromGUID(fairy_GUID), true) == nil then
         table.insert(forbiddenZones, fairy_GUID)
     end
 end
@@ -113,7 +157,8 @@ function PnDFairyShowHighlights(newFigure)
     local hasFairyLocation = false
     local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
     for _, obj in ipairs(objs) do
-        if obj.getVar('owner') == activePlayers[currentPlayer] and table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) then
+        --followers in a castle are not on a tile: the fairy goes to the castle's fairy spot instead
+        if obj.getVar('owner') == activePlayers[currentPlayer] and table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) and not BCnBIsCastleFigure(obj) then
             local xIndex, zIndex, _, _ = getFigureTileLocation(obj)
             if tileGridOccupied(xIndex, zIndex) then
                 if highlightedTiles[xIndex] == nil then highlightedTiles[xIndex] = {} end
@@ -123,6 +168,8 @@ function PnDFairyShowHighlights(newFigure)
             end
         end
     end
+    --the fairy can also go to the fairy spot of the player's castles (Bridges, Castles & Bazaars)
+    if BCnBShowFairyCastleSpots(activePlayers[currentPlayer], newFigure) then hasFairyLocation = true end
     if not hasFairyLocation then
         allGameMessage(({"MESSAGE_HINTS_NO_FAIRY_LOCATION"}), NEUTRAL_COLOR)
     end
@@ -198,10 +245,15 @@ function PnDMoveDragonToTile(xIndex, zIndex)
     local zDestination = (zIndex * TILE_SPACING) - MIDDLE_OFFSET.z
 
     local dragonTravelAngle = math.deg(math.atan2(dragon.getPosition().x - xDestination, dragon.getPosition().z - zDestination)) + 90
+    if dragon_GUID == EXPANSION_BAGS['PnD'].contents['PnDEasternDragon'].guid then
+        --the Eastern Dragon model faces another way than the custom dragon: turn it 90 degrees clockwise
+        dragonTravelAngle = dragonTravelAngle + 90
+    end
     if dragonTravelAngle > 360 then dragonTravelAngle = dragonTravelAngle - 360 end
     dragon.setLock(false)
     dragon.setRotationSmooth({0, dragonTravelAngle, 0})
     dragon.setPositionSmooth({xDestination, 1.5, zDestination})
+    runHooks('dragonMoved', xIndex, zIndex)
     local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
     for _, object in ipairs(objs) do
         if object.getVar('figureName') ~= 'Barn' and (table.contains(FOLLOWER_TYPES, object.getVar('figureName')) or table.contains(SPECIAL_FIGURE_TYPES, object.getVar('figureName')) or table.contains(SHEEP_TOKEN_TYPES, object.getVar('tokenName'))) and not BCnBIsCastleFigure(object) then
@@ -246,7 +298,7 @@ local function PnDMoveDragonDirection(i)
     local zIndex = dragonZIndex + SIDE_DELTA[i].z
 
     dragonMovesRemaining = dragonMovesRemaining - 1
-    currentMiniTurn = currentMiniTurn + 1
+    miniTurnAdvance()
     table.insert(dragonIllegalTiles, {xIndex, zIndex})
     getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid).highlightOn({1,0,0})
 
@@ -317,10 +369,10 @@ function PnDCreateDragonButtons()
     end
 
     if hasValidMove then
-        allGameMessage({"MESSAGE_DRAGON_MOVES_REMAINING", {'{n1}', dragonMovesRemaining}, {'{p1}', getPlayerOwnerName(activePlayers[currentMiniTurn])}}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
+        allGameMessage({"MESSAGE_DRAGON_MOVES_REMAINING", {'{n1}', dragonMovesRemaining}, {'{p1}', getPlayerOwnerName(actingPlayer())}}, player_color_tints[actingPlayer()], actingPlayer())
         return true
     else
-        allGameMessage({"MESSAGE_DRAGON_STUCK"}, player_color_tints[activePlayers[currentMiniTurn]], activePlayers[currentMiniTurn])
+        allGameMessage({"MESSAGE_DRAGON_STUCK"}, player_color_tints[actingPlayer()], actingPlayer())
         return false
     end
 end
@@ -343,10 +395,10 @@ function PnDCheckTileForDragon(xIndex, zIndex)
     if PnDIsDragonAwake(newTileData.specialFeatures) then
         dragonMovesRemaining = 6
         dragonIllegalTiles = {}
-        currentMiniTurn = currentPlayer
+        miniTurnBegin()
         local forbiddenZones = {}
         PnDCheckTile(forbiddenZones)
-        CoCCheckTileForDragon(forbiddenZones)
+        runHooks('collectDragonForbiddenTiles', forbiddenZones)
         if controlPanelSettings['StartingTileWoF'] then
             table.insert(forbiddenZones, EXPANSION_BAGS['WoF'].contents['WoFStartingTiles'].contents[6].guid)
             table.insert(forbiddenZones, EXPANSION_BAGS['WoF'].contents['WoFStartingTiles'].contents[7].guid)
@@ -429,11 +481,6 @@ function PnDCheckTileForPrincess(xIndex, zIndex)
     end
 end
 
-function PnDClearAddedTileFeature()
-    tileHasMagicPortal = false
-    PnDClearSeducedKnights()
-end
-
 function PnDIsMagicPortalAvailable()
     local available = tileHasMagicPortal and not hasAlreadyUsedMagicPortal
     return available
@@ -444,8 +491,9 @@ function PnDIsUsedMagicPortalOnTile()
     return used
 end
 
-function PnDSetAlreadyUsedMagicPortal(set)
-    hasAlreadyUsedMagicPortal = set
+--a follower was placed through the magic portal (on another tile than the one placed this turn)
+function PnDUseMagicPortal()
+    hasAlreadyUsedMagicPortal = true
 end
 
 function PnDCheckTileForMagicPortal(xIndex, zIndex)
@@ -498,8 +546,7 @@ function PnDClearSeducedKnightsButtons()
     end
 end
 
---Restore any saved data from PnD expansion
-function PnDLoadData(saved_data)
+addHook('loadData', function(saved_data)
     fairy_GUID = saved_data.fairy_GUID
     dragon_GUID = saved_data.dragon_GUID
     dragonHasAwaken = saved_data.dragonHasAwaken
@@ -508,10 +555,8 @@ function PnDLoadData(saved_data)
     tileHasMagicPortal = saved_data.tileHasMagicPortal
     hasAlreadyUsedMagicPortal = saved_data.hasAlreadyUsedMagicPortal
     seducedKnights = saved_data.seducedKnights
-end
-
---Save data from PnD expansion
-function PnDSaveData(saved_data)
+end)
+addHook('saveData', function(saved_data)
     saved_data.fairy_GUID = fairy_GUID
     saved_data.dragon_GUID = dragon_GUID
     saved_data.dragonHasAwaken = dragonHasAwaken
@@ -520,4 +565,126 @@ function PnDSaveData(saved_data)
     saved_data.tileHasMagicPortal = tileHasMagicPortal
     saved_data.hasAlreadyUsedMagicPortal = hasAlreadyUsedMagicPortal
     saved_data.seducedKnights = seducedKnights
+end)
+addHook('initializeScoreSummary', PnDInitializeScoreSummary)
+--the magic portal is reset for every tile, also for the builder's second tile: https://github.com/DinnerBuffet/TTSCarcassonne/issues/7
+addHook('beginTilePlacement', function()
+    hasAlreadyUsedMagicPortal = false
+end)
+addHook('tilePlaced', function()
+    tileHasMagicPortal = false
+    PnDClearSeducedKnights()
+end)
+--the fairy can be moved if the player has a follower on the board
+addHook('awaitingFigureDecision', function()
+    local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
+    for _, obj in ipairs(objs) do
+        if obj.getVar('owner') == activePlayers[currentPlayer] and table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) then
+            local xIndex, zIndex, _, _ = getFigureTileLocation(obj)
+            if tileGridOccupied(xIndex, zIndex) then
+                PnDFairyHighlight()
+                return
+            end
+        end
+    end
+end)
+addHook('displayFigureButtons', PnDDisplaySeducedKnightsButton)
+addHook('clearFigureOptions', PnDFairyClear)
+addHook('clearButtons', PnDClearSeducedKnightsButtons)
+addHook('figurePhaseOver', PnDClearSeducedKnights)
+addHook('beforeScoring', function()
+    PnDHighlightIllegalDragonTiles(false)
+end)
+--a follower may be placed on another tile than the one placed this turn
+addHook('figureMayLeaveTile', PnDIsMagicPortalAvailable)
+--the fairy gives 3 points to the follower it stands with when that follower scores
+addHook('followerScored', function(follower)
+    for _, eligibleFollower in ipairs(PnDFairyEligibleFollowers()) do
+        if eligibleFollower == follower then
+            allGameMessage({"MESSAGE_SCORE_FAIRY_FINISH", {'{p1}', getPlayerOwnerName(eligibleFollower.getVar('owner'))}, {'{f1}', eligibleFollower.getName()}}, player_color_tints[eligibleFollower.getVar('owner')])
+            scorePoints(eligibleFollower.getVar('owner'), 'Fairy', 3, true)
+        end
+    end
+end)
+--the fairy in a castle gives its 3 points as for any scored feature (Bridges, Castles & Bazaars)
+addHook('castleScored', function(castleId, owner, follower)
+    --the castle is already marked as scored when this runs
+    local _, fairyCastleId = BCnBFairyCastle(PnDFairyObject(), true)
+    if castleId == fairyCastleId then
+        allGameMessage({"MESSAGE_SCORE_FAIRY_FINISH", {'{p1}', getPlayerOwnerName(owner)}, {'{f1}', follower ~= nil and follower.getName() or ''}}, player_color_tints[owner])
+        scorePoints(owner, 'Fairy', 3, true)
+    end
+end)
+
+onState('reward fairy', function()
+    PnDFairyReward()
+    return nextState('next')
+end)
+
+onState('check added tile feature - volcano', function()
+    local state = PnDCheckTileForVolcano(lastPlacedTileX, lastPlacedTileZ)
+    if state == 1 then
+        return -- waiting for figures to be returned
+    elseif state == 2 then
+        return nextState('dragon moved')
+    else
+        return nextState('next')
+    end
+end)
+
+onState('check added tile feature - volcano - delay', function()
+    Timer.create({identifier=os.clock(), function_name='progressState', function_owner=nil, parameters=nil, delay=2.00})
+end)
+
+local function PnDLockDragonState()
+    PnDDragonLock()
+    return nextState('next')
 end
+onState('check added tile feature - volcano - lock', PnDLockDragonState)
+
+onState('check added tile feature - princess', function()
+    PnDCheckTileForPrincess(lastPlacedTileX, lastPlacedTileZ)
+    return nextState('next')
+end)
+
+onState('check added tile feature - magic portal', function()
+    PnDCheckTileForMagicPortal(lastPlacedTileX, lastPlacedTileZ)
+    return nextState('next')
+end)
+
+onState('seduce knight', function()
+    return returnFigures()
+end)
+
+onState('check added tile feature - dragon', function()
+    if PnDCheckTileForDragon(lastPlacedTileX, lastPlacedTileZ) then
+        return nextState('has dragon')
+    else
+        nextState('no dragon')
+    end
+end)
+
+onState('post figure event - dragon movement', function()
+    if PnDIsDragonMovesRemaining() then
+        PnDHighlightIllegalDragonTiles(true)
+        if not PnDCreateDragonButtons() then
+            return nextState('next')
+        end
+        return
+    else
+        return nextState('next')
+    end
+end)
+
+onState('post figure event - dragon movement - delay', function()
+    Timer.create({identifier=os.clock(), function_name='progressState', function_owner=nil, parameters=nil, delay=1.00})
+end)
+
+onState('post figure event - dragon movement - lock', PnDLockDragonState)
+--a tile with the dragon drawn before the volcano woke it up
+addHook('tileDrawn', function(tile)
+    local specialFeatures = getTileDataForTile(tile).specialFeatures
+    if controlPanelSettings['PnDDragon'] and PnDTileHasDragon(specialFeatures) and not PnDIsDragonAwake(specialFeatures) then
+        gameNotification({"MESSAGE_DRAGON_TILE_DRAWN_BEFORE_AWAKENED"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+    end
+end)

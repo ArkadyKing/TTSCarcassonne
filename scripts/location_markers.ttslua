@@ -1,0 +1,100 @@
+--Location markers: translucent ghosts of a held figure on every spot where it may be placed.
+--Built as locationMarkers[x][z][featureMapPosition] = <number of towers the figure would add>.
+
+FIGURE_MARKER_ALPHA = 150/255
+
+--marks featureMapPosition of the tile at (xIndex, zIndex) (numTowersAdded: towers a tower piece would add there)
+function setOrUpdateLocationMarker(locationMarkers, xIndex, zIndex, featureMapPosition, numTowersAdded)
+    if locationMarkers[xIndex] == nil then
+        locationMarkers[xIndex] = {}
+    end
+    if locationMarkers[xIndex][zIndex] == nil then
+        locationMarkers[xIndex][zIndex] = {}
+    end
+    if locationMarkers[xIndex][zIndex][featureMapPosition] == nil then
+        locationMarkers[xIndex][zIndex][featureMapPosition] = 0
+    end
+    locationMarkers[xIndex][zIndex][featureMapPosition] = locationMarkers[xIndex][zIndex][featureMapPosition] + numTowersAdded
+end
+
+--spawns the markers (in a coroutine: it waits a frame for the colliders)
+function showLocationMarkers(newFigure, locationMarkers)
+    local hasFigureLocation = false
+    for xIndex, tileColumn in pairs(locationMarkers) do
+        for zIndex, tileLocation in pairs(tileColumn) do
+            for featureMapPosition, numTowers in pairs(tileLocation) do
+                local x = nil
+                local z = nil
+                if newFigure.getVar('figureName') ~= 'Barn' then
+                    x, z = getFeatureLocation(xIndex, zIndex, featureMapPosition)
+                else --put the marker on the corner instead of the feature position
+                    if featureMapPosition % 2 == 1 then --pick one arbitrary position (assuming both were valid), then get the corner closest to it
+                        local side = math.floor((featureMapPosition - 3) / 2)
+                        x, z = rotateCoordinates(-0.5, 0.5, ((8 - side) % 4) + 1)
+                    end
+                end
+                if x ~= nil and z ~= nil then
+                    local tileHeight = TILE_THICKNESS
+
+                    local specialFeatures = getTileDataForTile(getObjectFromGUID(tileGrid[xIndex][zIndex].tile_guid)).specialFeatures
+                    if specialFeatures ~= nil then
+                        for _, specialFeature in ipairs(specialFeatures) do
+                            if specialFeature[1] == "Hill" then
+                                tileHeight = TILE_THICKNESS * 2
+                            end
+                        end
+                    end
+
+                    local pitchRotation = 0
+                    local featureNum = getFeatureNumAt(xIndex, zIndex, featureMapPosition)
+                    if featureNum ~= nil then
+                        local nameOfFeature = featureList[featureNum].nameOfFeature
+
+                        if table.contains(MEEPLE_TYPES, newFigure.getVar('figureName')) and nameOfFeature == 'Field' then
+                            --meeple types should lay down in fields
+                            pitchRotation = 90
+                        end
+                    end
+                    local markerY = TABLE_SURFACE_Y + tileHeight + numTowers * TOWER_HEIGHT
+                    --a figure on something that covers the tile (a bridge) stands on top of it, in the middle of the tile
+                    local standHeight = anyHook('figureStandHeight', xIndex, zIndex, featureMapPosition)
+                    if standHeight and newFigure.getVar('figureName') ~= 'Barn' then
+                        x, z = 0, 0
+                        markerY = standHeight
+                    end
+                    local params = {}
+                    params.type = "Custom_model"
+                    params.position = {(x * TILE_SPACING) + (xIndex * TILE_SPACING) - MIDDLE_OFFSET.x, markerY, (z * TILE_SPACING) + (zIndex * TILE_SPACING) - MIDDLE_OFFSET.z}
+                    params.scale = newFigure.getScale()
+                    local yawRotation = getPositionYawRotation(featureMapPosition, 180)
+                    if newFigure.getVar('figureName') ~= 'Barn' then
+                        yawRotation = foldHooks('figureYaw', yawRotation, xIndex, zIndex, featureMapPosition)
+                    end
+                    params.rotation = {pitchRotation, yawRotation, 0}
+                    params.callback_owner = Global
+                    params.callback = "identifyFeature"
+                    params.sound = false
+                    local newObject = spawnObject(params)
+                    table.insert(featureMarkers, newObject)
+                    newObject.setCustomObject(newFigure.getCustomObject())
+                    local figureColor = newFigure.getColorTint()
+                    newObject.setColorTint({r=figureColor.r, g=figureColor.g, b=figureColor.b, a=FIGURE_MARKER_ALPHA})
+                    hasFigureLocation = true
+                end
+            end
+        end
+    end
+    --Need to wait one frame after calling setCustomObject in order to turn off the BoxCollider.
+    wait(0)
+    for _, featureMarker in ipairs(featureMarkers) do
+        if featureMarker.getComponent("BoxCollider") ~= nil then
+            featureMarker.getComponent("BoxCollider").set("enabled", false)
+        end
+        if featureMarker.getComponent("MeshCollider") ~= nil then
+            featureMarker.getComponent("MeshCollider").set("enabled", false)
+        end
+    end
+    if not hasFigureLocation then
+        allGameMessage(({"MESSAGE_HINTS_NO_FIGURE_LOCATION"}), NEUTRAL_COLOR)
+    end
+end

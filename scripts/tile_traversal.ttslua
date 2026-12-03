@@ -1,5 +1,8 @@
 --contains scripts related to recursive tile traversal
 
+-- private functions
+local getFigureComponents, getTileComponents
+
 traversedGrid = {}
 traversedFeaturePositions = {}
 traversedTileCoords = {}
@@ -24,6 +27,31 @@ function resetTraversal()
     traversedSheepTokens = {}
     traversedGoldBars = {}
     return
+end
+
+--The scoring markers (praiseFigures) show the positions of traversedFeaturePositions on the tiles of traversedTileCoords:
+--1 for a position of the scored feature, 2 for a position of a completed feature it touches.
+
+--no scoring markers for what is praised next (possessions such as trade goods, gold, king and robber)
+function clearScoringMarkers()
+    traversedFeaturePositions = {}
+end
+
+--marks the whole tile at (x, z) as scored
+function markScoredTile(x, z)
+    if traversedFeaturePositions[x] == nil then traversedFeaturePositions[x] = {} end
+    if traversedFeaturePositions[x][z] == nil then
+        traversedFeaturePositions[x][z] = {}
+        table.insert(traversedTileCoords, {x = x, z = z})
+    end
+    for k = 1, 12 do traversedFeaturePositions[x][z][k] = 2 end
+end
+
+--keeps the scoring markers of the tile at (x, z) only (more tiles are then added with markScoredTile)
+function keepOnlyScoredTile(x, z)
+    local positions = traversedFeaturePositions[x] and traversedFeaturePositions[x][z] or {}
+    traversedTileCoords = {{x = x, z = z}}
+    traversedFeaturePositions = {[x] = {[z] = positions}}
 end
 
 --getFeatureComponents

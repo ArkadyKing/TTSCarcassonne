@@ -1,5 +1,118 @@
 -- Helper functions for game setup that are generic and are expansion set agnostic
 
+--the positions of the starting tiles and items of each starting set (also used while playing, e.g. by the wheel of fortune)
+--the pig should start at this position relative to the center of the wheel
+wheelPigStartingOffset = {x=0.0, z=1.645}
+
+--[<setting name>] = {[<expansion bag>] = {[<item name>] = {position={<position on table>}, rotation={<rotation>}, shuffle=<should shuffle>, lock=<should lock>}}}
+--will only use the first ForkTile, SpringTile, and LakeTile, prioritizing GamesQuarterly over RiverII over BB5 River over the original River (CAR ref 237)
+--this is super hacky, especially since the order that pairs iterates is technically undefined, though we're relying on them coming in this order
+startingTileSettings = {
+    ['StartingTileRiverII'] = {['RiverII'] = {
+        ['RiverBodyTiles'] = {position = {x=3.18, y=2.32, z=14.31}, rotation = {x=0,y=180,z=180}, shuffle = true, lock = false},
+        ['RiverForkTile'] = {position = {x=-3.18, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false},
+        ['RiverSpringTile'] = {position = {x=-1.59, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false, priority = 1},
+        ['RiverLakeTile'] = {position = {x=0.0, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false, priority = 1}
+    }},
+    ['StartingTileRiverBB5'] = {['RiverBB5'] = {
+        ['RiverBodyTiles'] = {position = {x=3.18, y=3.32, z=14.31}, rotation = {x=0,y=180,z=180}, shuffle = true, lock = false},
+        ['RiverSpringTile'] = {position = {x=-1.59, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false, priority = 2},
+        ['RiverLakeTile'] = {position = {x=0.0, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false, priority = 2}
+    }},
+    --only the bag of the selected base edition is used (see baseRiverExpansionId)
+    ['StartingTileRiver'] = {['River'] = {
+        ['RiverBodyTiles'] = {position = {x=3.18, y=4.32, z=14.31}, rotation = {x=0,y=180,z=180}, shuffle = true, lock = false},
+        ['RiverSpringTile'] = {position = {x=-1.59, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false, priority = 3},
+        ['RiverLakeTile'] = {position = {x=0.0, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false, priority = 3}
+    },
+    ['RiverCII'] = {
+        ['RiverBodyTiles'] = {position = {x=3.18, y=4.32, z=14.31}, rotation = {x=0,y=180,z=180}, shuffle = true, lock = false},
+        ['RiverSpringTile'] = {position = {x=-1.59, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false, priority = 3},
+        ['RiverLakeTile'] = {position = {x=0.0, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false, priority = 3}
+    }},
+    ['GamesQuarterlyTiles'] = {['GamesQuarterly'] = {
+        ['RiverBodyTiles'] = {position = {x=3.18, y=5.32, z=14.31}, rotation = {x=0,y=180,z=180}, shuffle = true, lock = false},
+        ['RiverSpringTile'] = {position = {x=-1.59, y=2.32, z=14.31}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = false, priority = 0}
+    }},
+    ['StartingTileCoC'] = {['CoC'] = {
+        ['CoCStartingTiles'] = {position = {x=0.0, y=2.32, z=11.13}, rotation = {x=0,y=180,z=180}, shuffle = false, lock = false, contents = {
+            [1] = {position = {x=-3.18, y=2.0, z=1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [2] = {position = {x=-1.59, y=2.0, z=1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [3] = {position = {x=0.0, y=2.0, z=1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [4] = {position = {x=1.59, y=2.0, z=1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [5] = {position = {x=-3.18, y=2.0, z=0.0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [6] = {position = {x=-1.59, y=2.0, z=0.0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [7] = {position = {x=0.0, y=2.0, z=0.0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [8] = {position = {x=1.59, y=2.0, z=0.0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [9] = {position = {x=-3.18, y=2.0, z=-1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [10] = {position = {x=-1.59, y=2.0, z=-1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [11] = {position = {x=0.0, y=2.0, z=-1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [12] = {position = {x=1.59, y=2.0, z=-1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true}
+        }},
+        ['CoCCount'] = {position = {x=-0.30, y=2.0, z=1.44}, rotation = {x=0,y=0,z=0}, shuffle = false, lock = true}
+    }},
+    ['StartingTileWoF'] = {['WoF'] = {
+        -- ['WoFWheel'] = {position = {x=-0.795, y=2.0, z=-0.795}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true},
+        ['WoFStartingTiles'] = {position = {x=0.0, y=2.32, z=11.13}, rotation = {x=0,y=180,z=180}, shuffle = false, lock = false, contents = {
+            [1] = {position = {x=-3.18, y=2.0, z=1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [2] = {position = {x=-1.59, y=2.0, z=1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [3] = {position = {x=0.0, y=2.0, z=1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [4] = {position = {x=1.59, y=2.0, z=1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [5] = {position = {x=-3.18, y=2.0, z=0.0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [6] = {position = {x=-1.59, y=2.0, z=0.0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [7] = {position = {x=0.0, y=2.0, z=0.0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [8] = {position = {x=1.59, y=2.0, z=0.0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [9] = {position = {x=-3.18, y=2.0, z=-1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [10] = {position = {x=-1.59, y=2.0, z=-1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [11] = {position = {x=0.0, y=2.0, z=-1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [12] = {position = {x=1.59, y=2.0, z=-1.59}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [13] = {position = {x=-3.18, y=2.0, z=-3.18}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [14] = {position = {x=-1.59, y=2.0, z=-3.18}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [15] = {position = {x=0.0, y=2.0, z=-3.18}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [16] = {position = {x=1.59, y=2.0, z=-3.18}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true}
+        }},
+        ['WoFPig'] = {position = {x=-0.795, y=1.33, z=0.85}, rotation = {x=270,y=180,z=0}, shuffle = false, lock = true}
+    }},
+    --the two school tiles lie next to the base starting tile (in the middle)
+    ['StartingTileSchool'] = {['School'] = {
+        ['SchoolStartingTiles'] = {position = {x=0.0, y=2.32, z=11.13}, rotation = {x=0,y=180,z=180}, shuffle = false, lock = false, contents = {
+            [1] = {position = {x=1.59, y=2.0, z=0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+            [2] = {position = {x=3.18, y=2.0, z=0}, rotation = {x=0,y=180,z=0}, shuffle = false, lock = true, addToGrid = true},
+        }},
+        ['Teacher'] = {position = {x=2.19, y=2.0, z=0}, rotation = {x=0,y=90,z=0}, shuffle = false, lock = true}
+    }},
+}
+
+--true if the 1st edition base game is used (its starting tile and river), otherwise Carcassonne II
+--settings that a save does not have yet (added by an update) keep their default values.
+--Saves made before Carcassonne II became the base game (no BaseOldTiles setting) also get the new defaults of the
+--base game, the abbot and the monastery replacements, as long as the game has not been started.
+function migrateControlPanelSettings(defaults, saved_data)
+    if saved_data.controlPanelSettings == nil then return end
+    controlPanelSettings = saved_data.controlPanelSettings
+    local beforeCII = controlPanelSettings['BaseOldTiles'] == nil
+    for key, value in pairs(defaults) do
+        if controlPanelSettings[key] == nil then
+            controlPanelSettings[key] = value
+        end
+    end
+    if beforeCII and (saved_data.turnState == nil or saved_data.turnState == 'pre-game') then
+        for _, key in ipairs({'BaseTiles', 'BaseOldTiles', 'CIIAbbot', 'MiGTiles', 'MiNBTiles', 'JBTiles'}) do
+            controlPanelSettings[key] = defaults[key]
+        end
+    end
+end
+
+function isOldBaseEdition()
+    return controlPanelSettings['BaseOldTiles'] == true
+end
+
+--expansion bag id of the base game river (The River) for the selected base edition
+function baseRiverExpansionId()
+    if isOldBaseEdition() then return 'River' end
+    return 'RiverCII'
+end
+
 --Helper function to compute the X/Z index and rotation from a starting tile's coordinates
 function computeStartingTileLocation(position, rotation)
     local tileRotation = math.floor(rotation.y / 90 + 0.5)

@@ -1,5 +1,8 @@
 --Encapsulate the behavior of the Ferries expansion (ferry)
 
+-- private functions
+local ferryAddFerryToTile, ferryCheckMove, ferryCheckTile, ferryCheckTileForLake, ferryDisplayButtons, ferryGetPosition, ferryGetRotation, ferryInitializeAdditionalPlayerStats, ferryLabelTileSides, ferryLock, ferrySearchSide
+
 local placedFerries = {}
 local ferriesLinkedQuadrants = {}
 
@@ -177,7 +180,7 @@ function ferryLabelTileSides(tileX, tileZ, ferryTile, ferryTileObj, sides)
     end
 end
 
-function ferryGetLinkedQuadrants(guid)
+local function ferryGetLinkedQuadrants(guid)
     if ferriesLinkedQuadrants ~= nil then
         local t = ferriesLinkedQuadrants[guid]
         if t ~= nil then
@@ -278,12 +281,10 @@ function ferryPlaceFerryOn(link)
     if ferriesLinkedQuadrants ~= nil then
         ferriesLinkedQuadrants[ferryTile.tile_guid] = link
 
-        local backup = {tile = lastPlacedTile, x = lastPlacedTileX, z = lastPlacedTileZ}
-        removeTile(ferryTilePosition.x, ferryTilePosition.z, ferryTileObj)
-        addTile(ferryTilePosition.x, ferryTilePosition.z, ferryTileObj, ferryTile.rotation, false, false)
-        lastPlacedTile = backup.tile
-        lastPlacedTileX = backup.x
-        lastPlacedTileZ = backup.z
+        keepingLastPlacedTile(function()
+            removeTile(ferryTilePosition.x, ferryTilePosition.z, ferryTileObj)
+            addTile(ferryTilePosition.x, ferryTilePosition.z, ferryTileObj, ferryTile.rotation, false, false)
+        end)
         ferryAddFerryToTile(ferryTileObj, link[1])
     end
     if ferryCheckMove() then
@@ -328,14 +329,32 @@ function ferryPlaceFerryOn34(object, sPlayer)
     end
 end
 
---Restore any saved data from ferries expansion
-function ferryLoadData(saved_data)
+addHook('loadData', function(saved_data)
     ferriesLinkedQuadrants = saved_data.ferriesLinkedQuadrants
     placedFerries = saved_data.placedFerries
-end
-
---Save data from ferries expansion
-function ferrySaveData(saved_data)
+end)
+addHook('saveData', function(saved_data)
     saved_data.ferriesLinkedQuadrants = ferriesLinkedQuadrants
     saved_data.placedFerries = placedFerries
+end)
+--the ferry on a lake tile links two of its roads
+addHook('linkedQuadrants', ferryGetLinkedQuadrants)
+--after the figure: a ferry is placed on a new lake, or the ferries at the ends of the new tile's roads may move
+addHook('postFigureEvents', function()
+    local tile = tileGrid[lastPlacedTileX][lastPlacedTileZ]
+    if ferryCheckTileForLake(tile) then
+        return 'has lake'
+    elseif ferryCheckMove() then
+        return 'move ferry'
+    end
+end)
+
+onState('post figure events - place ferry', function()
+    gameNotification({"MESSAGE_LAKE_PLACE_FERRY_PROMPT"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+    return ferryDisplayButtons(lastPlacedTileX, lastPlacedTileZ)
+end)
+for side = 1, 4 do
+    onState('post figure events - move ferry ' .. side, function()
+        ferrySearchSide(side)
+    end)
 end
