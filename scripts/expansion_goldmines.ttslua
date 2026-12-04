@@ -160,6 +160,8 @@ function goldPromptGoldChoice()
         }
         createNormalizedButton(getObjectFromGUID(gold), goldButtonParam, true)
     end
+    --choicePrompted(kind, options): the acting player picks one of options (gold bar GUIDs); an AI player answers it itself
+    runHooks('choicePrompted', 'gold', eligibleGold)
 end
 
 function goldTakeGoldButton(object, sPlayer)

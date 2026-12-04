@@ -88,6 +88,16 @@ function onStartingTileCheckboxToggle(sPlayer, key, incompatible_message, allChe
         removeIncompatibleStartingTiles(key)
     end
     onCheckboxToggle(sPlayer, key, allCheckboxButtonGroups)
+    if Global.call('getControlPanelState', {key = key}) then warnRiverWithCoCOrWoF(sPlayer) end
+end
+
+--a river together with the City of Carcassonne or the Wheel of Fortune may get stuck at their starting tiles
+function warnRiverWithCoCOrWoF(sPlayer)
+    local function isOn(key) return Global.call('getControlPanelState', {key = key}) end
+    if (isOn('StartingTileRiver') or isOn('StartingTileRiverII') or isOn('StartingTileRiverBB5')) and
+        (isOn('StartingTileCoC') or isOn('StartingTileWoF')) then
+        printToColor(translate("MESSAGE_RIVER_WITH_COC_WOF_WARNING"), sPlayer, ERROR_COLOR)
+    end
 end
 
 --turns off the selected starting tiles that cannot be combined with the given one
@@ -611,6 +621,7 @@ function onStartingCheckboxToggle(sPlayer, data_key)
               end
           end
         end
+        warnRiverWithCoCOrWoF(sPlayer)
     end
 end
 

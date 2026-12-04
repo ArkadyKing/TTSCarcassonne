@@ -131,10 +131,14 @@ function addTile(xIndex, zIndex, tile, rotation, temp, auto)
                                                 table.insert(connectedFeatures, tileGrid[connectedX][connectedZ].featureMap[connectedFeatureMapPosition])
                                             end
                                         else
-                                            if temp and tempFeatureList[tileGrid[connectedX][connectedZ].featureMap[connectedFeatureMapPosition]] == nil then
-                                                tempFeatureList[tileGrid[connectedX][connectedZ].featureMap[connectedFeatureMapPosition]] = {}
+                                            --the abbey closes the features around it: one opening less, and not at the abbey any more
+                                            --(a tentative abbey changes a full copy of the feature, which the AI values)
+                                            local closedFeatureNum = tileGrid[connectedX][connectedZ].featureMap[connectedFeatureMapPosition]
+                                            if temp and tempFeatureList[closedFeatureNum] == nil then
+                                                tempFeatureList[closedFeatureNum] = table.deep_copy(featureList[closedFeatureNum])
                                             end
-                                            targetFeatureList[tileGrid[connectedX][connectedZ].featureMap[connectedFeatureMapPosition]].numOpenings = featureList[tileGrid[connectedX][connectedZ].featureMap[connectedFeatureMapPosition]].numOpenings - 1
+                                            targetFeatureList[closedFeatureNum].numOpenings = targetFeatureList[closedFeatureNum].numOpenings - 1
+                                            targetFeatureList[closedFeatureNum].openingCoords[xIndex .. "-" .. zIndex] = nil
                                         end
                                     elseif nameOfFeature ~= 'Abbey' then
                                         numOpenings = numOpenings + 1
@@ -732,6 +736,12 @@ function shiftPlayArea(delta_x, delta_z)
                     end
                 end
             end
+        end
+    end
+    --monasteries and gardens move along too
+    for _, feature in pairs(featureList) do
+        if feature.featureLocation ~= nil then
+            feature.featureLocation = {x = feature.featureLocation.x + delta_x, z = feature.featureLocation.z + delta_z}
         end
     end
     --the AI moves the openings it knows along

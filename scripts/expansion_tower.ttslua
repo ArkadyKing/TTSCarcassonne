@@ -33,7 +33,8 @@ function towerFigurePlacement(newFigure, xIndex, zIndex, closestFeatureMapPositi
             if xIndex == nestedXIndex and zIndex == nestedZIndex then
                 local nestedClosestFeatureMapPosition = findClosestPosition(xIndex, zIndex, xPosition, zPosition)
                 if closestFeatureMapPosition == nestedClosestFeatureMapPosition then
-                    numberActiveTowers = numberActiveTowers + 1
+                    --tower pieces stacked into one object count each
+                    numberActiveTowers = numberActiveTowers + math.max(1, obj.getQuantity())
                 end
             end
         end
@@ -210,6 +211,27 @@ function towerGetPrisoners()
 end
 
 
+--the followers the tower placed this turn can capture (guids), for the AI
+function towerCapturableFollowers()
+    return capturableFollowers
+end
+
+--the followers of the current player among which one comes back in a prisoner exchange, for the AI
+function towerExchangeChoices()
+    return prisonersOfOtherPlayer
+end
+
+--the followers of player that other players hold as prisoners, for the AI
+function towerPrisonersOf(player)
+    local result = {}
+    for _, prisoners in pairs(towerGetPrisoners()) do
+        for _, prisoner in ipairs(prisoners) do
+            if prisoner.getVar('owner') == player then table.insert(result, prisoner) end
+        end
+    end
+    return result
+end
+
 function towerExchangePrisoners()
     local prisoners = towerGetPrisoners()
     prisonersOfOtherPlayer = {}
@@ -275,6 +297,15 @@ addHook('saveData', function(saved_data)
     saved_data.hasRansomedPrisoner = hasRansomedPrisoner
 end)
 addHook('initializeScoreSummary', towerInitializeScoreSummary)
+--a prisoner is not in its owner's supply
+addHook('collectUnavailableFigures', function(unavailable)
+    if not controlPanelSettings['TowerTowers'] then return end
+    for _, prisoners in pairs(towerGetPrisoners()) do
+        for _, prisoner in ipairs(prisoners) do
+            unavailable[prisoner.getGUID()] = true
+        end
+    end
+end)
 addHook('beginTurn', towerBeginTurn)
 addHook('gameResumed', towerCreateRansomButtons)
 --prisoners keep their ransom buttons

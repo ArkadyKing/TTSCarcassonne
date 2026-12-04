@@ -71,6 +71,31 @@ function tileSupplyTake(params)
     return tile
 end
 
+--puts tile back into the deck and shuffles the deck once the tile is really in it (otherwise it would land on top
+--after the shuffle and be drawn again). In a coroutine it waits for that; otherwise done() is called afterwards
+function tileSupplyPutBack(tile, done)
+    local deck = tileSupplyDeck()
+    if deck == nil or tile == nil then
+        if done ~= nil then done() end
+        return
+    end
+    local before = deck.getQuantity()
+    local started = os.clock()
+    deck.putObject(tile)
+    local function inDeck() return deck == nil or deck.getQuantity() > before or os.clock() - started > 3 end
+    if done == nil then
+        while not inDeck() do coroutine.yield(0) end
+        if deck ~= nil then deck.shuffle() end
+        local shuffled = os.clock()
+        while os.clock() - shuffled < 0.5 do coroutine.yield(0) end
+    else
+        Wait.condition(function()
+            if deck ~= nil then deck.shuffle() end
+            done()
+        end, inDeck)
+    end
+end
+
 --tile was drawn by a script (it is not the tile left behind by the deck)
 function tileSupplyTileDrawn(tile)
     lastDrawnTile_GUID = tile.getGUID()
@@ -125,5 +150,19 @@ function findRemainingStackTile(params)
     return false
 end
 
-addHook('loadData', function(saved_data) finalTile_GUID = saved_data.finalTile_GUID end)
-addHook('saveData', function(toSave) toSave.finalTile_GUID = finalTile_GUID end)
+--the deck is saved too: a game whose deck is not the base game's stack (1st edition tiles, expansions only) would
+--otherwise lose it when loaded or rewound (false: no deck; older saves keep the default)
+addHook('loadData', function(saved_data)
+    finalTile_GUID = saved_data.finalTile_GUID
+    if saved_data.tileStack_GUID == false then
+        tileStack_GUID = nil
+    elseif saved_data.tileStack_GUID ~= nil then
+        tileStack_GUID = saved_data.tileStack_GUID
+    end
+    lastTileStackPosition = saved_data.lastTileStackPosition or nil
+end)
+addHook('saveData', function(toSave)
+    toSave.finalTile_GUID = finalTile_GUID
+    toSave.tileStack_GUID = tileStack_GUID or false
+    toSave.lastTileStackPosition = lastTileStackPosition
+end)

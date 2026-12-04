@@ -161,24 +161,6 @@ function startGameButton(object, sPlayer)
             allErrorMessage({"MESSAGE_NO_TILES"}, sPlayer)
             return
         end
-        for _, player_color in ipairs(PLAYER_COLORS) do
-            if controlPanelSettings[player_color .. 'Control'] ~= nil and controlPanelSettings[player_color .. 'Control']:sub(1,2) == 'AI' then
-                local illegalExpansion = false
-                local illegalExpansionList = ""
-                for controlPanelSetting, settingOn in pairs(controlPanelSettings) do
-                    if settingOn and table.contains({'StartingTileCoC', 'PnDDragon', 'TowerTowers', 'AnMAbbey', 'AnMWagon', 'WoFPlague', 'FlierFlier', 'GoldminesGold', 'Phantoms'}, controlPanelSetting) then
-                        illegalExpansion = true
-                        illegalExpansionList = illegalExpansionList .. controlPanelSetting .. ", "
-                    end
-                end
-                if illegalExpansion then
-                    illegalExpansionList = illegalExpansionList:sub(1, -3) --get rid of the last comma and space
-                    allErrorMessage({"MESSAGE_AI_INCOMPATIBLE_EXPANSIONS", {'{s1}', illegalExpansionList}}, sPlayer)
-                    return
-                end
-                break
-            end
-        end
         endGameButtonParam.label = translate('BUTTON_LABEL_END_GAME')
         endGameButtonParam.click_function = 'endGameButton'
         buttonBoard.editButton(endGameButtonParam)
@@ -350,8 +332,14 @@ function getActiveFigures()
         baselineFollowerCounts[player] = 0
         baselineFigures[player] = {}
     end
+    --collectUnavailableFigures(set): figures off the board that are not in their owner's supply either ([guid] = true),
+    --e.g. the prisoners of a tower
+    local unavailable = {}
+    runHooks('collectUnavailableFigures', unavailable)
     for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
-        if baselineFigures[obj.getVar('owner')] ~= nil and table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) or table.contains(SPECIAL_FIGURE_TYPES, obj.getVar('figureName')) then
+        if unavailable[obj.getGUID()] then
+            --neither on the board nor in the supply
+        elseif baselineFigures[obj.getVar('owner')] ~= nil and table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) or table.contains(SPECIAL_FIGURE_TYPES, obj.getVar('figureName')) then
             local xIndex, zIndex, xPosition, zPosition = getFigureTileLocation(obj)
             if tileGridOccupied(xIndex, zIndex) then
                 local closestFeatureMapPosition = findClosestPosition(xIndex, zIndex, xPosition, zPosition)
@@ -555,6 +543,8 @@ function resolvePlague()
                 }
                 createNormalizedButton(follower, plaguedFollowerButtonParam, true)
             end
+            --choicePrompted(kind, options): the acting player picks one of options (followers); an AI player answers it itself
+            runHooks('choicePrompted', 'plague', removableFigures)
             return
         end
     end
@@ -712,7 +702,8 @@ end
 --The positions of the buttons are also rotated to ignore the rotation of the object
 function createNormalizedButton(obj, params, rotateToPlayer, customRotation)
     local player = actingPlayer()
-    if controlPanelSettings[player .. 'Control'] ~= nil then
+    --a hotseat turns the buttons to the person playing it (an AI has no seat of its own)
+    if controlPanelSettings[player .. 'Control'] ~= nil and not isAIPlayer(player) then
         player = controlPanelSettings[player .. 'Control']
     end
     --default rotation is 180 degrees
@@ -746,7 +737,8 @@ end
 
 function createNormalizedArbitraryButton(pivot_point, params, rotateToPlayer)
     local player = actingPlayer()
-    if controlPanelSettings[player .. 'Control'] ~= nil then
+    --a hotseat turns the buttons to the person playing it (an AI has no seat of its own)
+    if controlPanelSettings[player .. 'Control'] ~= nil and not isAIPlayer(player) then
         player = controlPanelSettings[player .. 'Control']
     end
     --default rotation is 180 degrees

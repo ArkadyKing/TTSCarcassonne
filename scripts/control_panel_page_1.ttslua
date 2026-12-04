@@ -287,6 +287,7 @@ function onStartingCheckboxToggle(sPlayer, data_key)
               end
           end
         end
+        warnRiverWithCoCOrWoF(sPlayer)
     end
 end
 

@@ -189,6 +189,11 @@ function onObjectSpawn(spawned_object)
     end
 end
 
+--an object was rolled or shuffled (R key, Roll in the menu, or shaken in the hand)
+function onObjectRandomize(object, player_color)
+    runHooks('objectRandomized', object, player_color)
+end
+
 function onObjectDestroyed(dying_object)
     --when the 2nd to last card in the deck is drawn, the deck is destroyed, even though one card remains
     --this causes an issue when a script needs to draw the last card and doesn't know where it is

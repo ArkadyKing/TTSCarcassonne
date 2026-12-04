@@ -729,12 +729,18 @@ end
 local function bcnbIsSemicircularCity(featureNum)
     for _, column in pairs(tileGrid) do
         for _, cell in pairs(column) do
+            --a semicircular segment touches exactly one side of its tile (cities are mapped on the octants, 2 per side:
+            --5-6 top, 7-8 right, 9-10 bottom, 11-12 left): a city of 2 tiles closed by an abbey may have a segment on 2 sides
+            local sides = 0
+            local onTile = false
             for _, fnum in pairs(cell.featureMap) do
-                if fnum == featureNum then
-                    if getTileDataForTile(getObjectFromGUID(cell.tile_guid)).notSemicircularCity then return false end
-                    break
-                end
+                if fnum == featureNum then onTile = true end
             end
+            for side = 1, 4 do
+                if cell.featureMap[3 + 2 * side] == featureNum or cell.featureMap[4 + 2 * side] == featureNum then sides = sides + 1 end
+            end
+            if sides > 1 then return false end
+            if onTile and getTileDataForTile(getObjectFromGUID(cell.tile_guid)).notSemicircularCity then return false end
         end
     end
     return true
@@ -1013,7 +1019,8 @@ function BCnBScoreCastles()
                     end
                     allGameMessage({"MESSAGE_CASTLE_SCORE", {'{p1}', getPlayerOwnerName(castle.owner)}, {'{n1}', best.points}}, player_color_tints[castle.owner])
                     scorePoints(castle.owner, 'Castle', best.points, true)
-                    runHooks('castleScored', id, castle.owner, getObjectFromGUID(castle.figures[1]))
+                    --castleScored(castleId, owner, first castle figure, fief: ["x-z"] = true for its 6 tiles, guids of the castle figures)
+                    runHooks('castleScored', id, castle.owner, getObjectFromGUID(castle.figures[1]), fief, castle.figures)
                     for _, guid in ipairs(castle.figures) do
                         local follower = getObjectFromGUID(guid)
                         if follower ~= nil then
@@ -1093,6 +1100,9 @@ local bcnbAIEvaluation = nil
 local bcnbBazaarRound = nil
 
 local BCNB_BAZAAR_TILE_GAP = 2.4 --distance between the revealed tiles
+local BCNB_AI_BID_SHARE = 0.5 --the AI pays at most this share of what a tile is worth more than the others...
+local BCNB_AI_MAX_BID = 6 --...and never more than this
+local BCNB_AI_RATING_TIMEOUT = 60 --seconds after which a rating that never came back is given up
 
 local function bcnbNextIndex(index)
     return index % #activePlayers + 1
@@ -1176,7 +1186,11 @@ local function bcnbAIMaxBid(guid, color)
     end
     local alternative = 0
     if count > 0 then alternative = others / count end
-    return math.max(0, math.floor(bcnbAIWorth(color, guid) - alternative))
+    --a tile rated with the AI's move evaluation is worth more than the points it brings (the evaluation inflates the
+    --worth of features to steer the AI): only a share of the difference is paid. The rough worth is in points
+    local share = 1
+    if bcnbAuction.aiValues ~= nil and bcnbAuction.aiValues[color] ~= nil then share = BCNB_AI_BID_SHARE end
+    return math.max(0, math.min(BCNB_AI_MAX_BID, math.floor((bcnbAIWorth(color, guid) - alternative) * share + 0.5)))
 end
 
 --player index whose move the AI makes in the current auction step
@@ -1186,12 +1200,14 @@ local function bcnbAIActingIndex()
 end
 
 --the AI module rated the auction tiles for an AI player (see BCnBBazaarAIAct)
+--(the auction may have moved on meanwhile: the values are kept, and the AI acts for the current step)
 local function bcnbAIRated(request, values)
+    if bcnbAIEvaluation ~= request then return end
     bcnbAIEvaluation = nil
-    if bcnbAuction ~= nil and request.step == bcnbAuction.step then
+    if bcnbAuction ~= nil and bcnbAuction.id == request.auction then
         if bcnbAuction.aiValues == nil then bcnbAuction.aiValues = {} end
         bcnbAuction.aiValues[activePlayers[request.index]] = values
-        BCnBBazaarAIAct({step = request.step})
+        BCnBBazaarAIAct({step = bcnbAuction.step})
     end
 end
 
@@ -1248,7 +1264,8 @@ function BCnBStartBazaar()
     --the other players play their bought tiles inside this turn: what the host still has to do waits
     local suspended = {}
     runHooks('suspendTurn', suspended)
-    bcnbAuction = {host = currentPlayer, count = #activePlayers, tiles = {}, owner = {}, phase = 'reveal', step = 0, suspended = suspended}
+    bcnbAuction = {host = currentPlayer, count = #activePlayers, tiles = {}, owner = {}, phase = 'reveal', step = 0, suspended = suspended, id = os.time() .. '-' .. math.random(1000000)}
+    bcnbAIEvaluation = nil
     allGameMessage({"MESSAGE_BAZAAR_START"}, NEUTRAL_COLOR)
     --the state handler (BCnBShowAuction) reveals the tiles
     nextState('bazaar')
@@ -1282,8 +1299,18 @@ function BCnBRevealBazaarTiles()
             end
         end
         if tile == nil then break end
-        table.insert(bcnbAuction.tiles, tile.getGUID())
         for _ = 1, 10 do coroutine.yield(0) end
+        --a tile that may not be played yet (tileGoesBackToStack: a dragon before the volcano) goes back into the
+        --stack, which is shuffled, and another one is revealed (a few times at most)
+        local attempts = 0
+        while attempts < 10 and tileSupplyHasDeck() and anyHook('tileGoesBackToStack', tile) do
+            attempts = attempts + 1
+            tileSupplyPutBack(tile)
+            tile = tileSupplyTake({position = position, rotation = {0, 180, 0}, smooth = false})
+            for _ = 1, 10 do coroutine.yield(0) end
+        end
+        if tile == nil then break end
+        table.insert(bcnbAuction.tiles, tile.getGUID())
     end
     if bcnbAuction == nil then return 1 end
     for _ = 1, 30 do coroutine.yield(0) end
@@ -1531,14 +1558,18 @@ function BCnBBazaarAIAct(params)
     local index = bcnbAIActingIndex()
     local color = activePlayers[index]
     --rate the tiles for this player first (once per auction) with the AI's move evaluation; it is available
-    --once an AI player had a turn, until then the rough worth (bcnbAIBazaarValue) is used
+    --once an AI player had a turn, until then (and always for the Easy AI) the rough worth (bcnbAIBazaarValue) is used
+    --(a rating that never came back, e.g. after rewinding time, is given up)
+    if bcnbAIEvaluation ~= nil and os.clock() - bcnbAIEvaluation.started > BCNB_AI_RATING_TIMEOUT then bcnbAIEvaluation = nil end
     if bcnbAuction.aiValues == nil or bcnbAuction.aiValues[color] == nil then
         if bcnbAIEvaluation ~= nil then return end
-        local request = {index = index, step = bcnbAuction.step}
+        local request = {index = index, step = bcnbAuction.step, auction = bcnbAuction.id, started = os.clock()}
+        --(noted before the rating starts: it may come back at once, before rateTilesForAI returns)
+        bcnbAIEvaluation = request
         if anyHook('rateTilesForAI', index, bcnbAuction.tiles, function(values) bcnbAIRated(request, values) end) then
-            bcnbAIEvaluation = request
             return
         end
+        bcnbAIEvaluation = nil
     end
     if bcnbAuction.phase == 'choose' then
         --put up the tile that is worth the most to this player
@@ -1553,7 +1584,7 @@ function BCnBBazaarAIAct(params)
         local maxBid = bcnbAIMaxBid(bcnbAuction.chosen, color)
         if index == bcnbAuction.auctioneer then
             --the opening bid: about half of what the tile is worth to the auctioneer
-            bcnbPlaceBid(math.floor(maxBid / 2))
+            bcnbPlaceBid(math.ceil(maxBid / 2))
         elseif bcnbMinimumBid() <= maxBid then
             --outbid by the minimum while the tile is still worth it
             bcnbPlaceBid(bcnbMinimumBid())

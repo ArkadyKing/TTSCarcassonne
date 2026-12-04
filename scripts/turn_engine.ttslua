@@ -324,9 +324,9 @@ function setAIStateHandler(handler)
     aiStateHandler = handler
 end
 
+--the player who acts decides (in a mini-turn this is not always the current player)
 function stateHandler()
-    local control = controlPanelSettings[activePlayers[currentPlayer] .. 'Control']
-    if aiStateHandler ~= nil and control ~= nil and control:sub(1,2) == 'AI' then
+    if aiStateHandler ~= nil and isAIPlayer(actingPlayer()) then
         return aiStateHandler()
     else
         return playerStateHandler()
@@ -450,6 +450,12 @@ addHook('saveData', function(toSave) toSave.currentMiniTurn = currentMiniTurn en
 function getCurrentPlayerOwner()
     if currentPlayer == nil then return nil end
     return controlPanelSettings[actingPlayer() .. 'Control']
+end
+
+--true if an AI plays this seat color
+function isAIPlayer(color)
+    local control = color ~= nil and controlPanelSettings[color .. 'Control'] or nil
+    return control ~= nil and control:sub(1,2) == 'AI'
 end
 
 --gets the owner of this seat or hotseat

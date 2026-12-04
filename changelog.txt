@@ -1,3 +1,7 @@
+v1.26.1 20261204
+[*]Hotfix addressing some bugs and unintended behaviour
+[*]The AI plays every expansion
+
 v1.26 20261203
 [*]Carcassonne II is the base game: "C2 Tiles" or "C1 Tiles" on the control panel; the starting tile and The River follow the chosen edition. The Abbot is on by default.
 [*]Carcassonne II rules implemented for multiple expansions, with correct interactions between expansions.

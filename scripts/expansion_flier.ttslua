@@ -271,6 +271,25 @@ function flierOnFlierDiceRolled(params)
     return nextState('die rolled')
 end
 
+--the flier may still be used this turn
+function flierIsAvailable()
+    return controlPanelSettings['FlierFlier'] and not hasAlreadyUsedFlier
+end
+
+--the flying figure and the tile it lands on (after the die roll)
+function flierLanding()
+    return flier, lastPlacedTileX + flierOffset.x, lastPlacedTileZ + flierOffset.z
+end
+
+--an AI player rolls the flier die
+function flierAIRoll(player)
+    local die = getObjectFromGUID(flierDie_GUID)
+    if die ~= nil then
+        die.setRotationValue(math.random(6))
+    end
+    Wait.time(function() flierOnFlierDiceRolled({sPlayer = player}) end, 0.5)
+end
+
 addHook('loadData', function(saved_data)
     flier = saved_data.flier
     flierOffset = saved_data.flierOffset
@@ -289,6 +308,14 @@ addHook('beginTurn', function()
     hasAlreadyUsedFlier = false
 end)
 addHook('clearFigureOptions', flierClear)
+--the flier die rolled with R or Roll in the menu: its own script only notices a die thrown by hand.
+--Once it lies still the roll counts (a die also thrown by hand counts once: the turn has moved on by then)
+addHook('objectRandomized', function(object, player_color)
+    if object.getGUID() ~= flierDie_GUID then return end
+    Wait.time(function()
+        Wait.condition(function() flierOnFlierDiceRolled({sPlayer = player_color}) end, function() return object == nil or object.resting end)
+    end, 0.3)
+end)
 
 local function flierWaitForRoll()
     clearFigureOptions()

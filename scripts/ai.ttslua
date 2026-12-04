@@ -10,7 +10,7 @@
 --------------------------------------------------------------------------------
 
 -- private functions
-local AIAddTileOdds, AICalculateActiveScores, AICalculateActiveScoresEasy, AICalculateBaselineScoresEasy, AICalculateCurrentPlayerScoreBenefit, AICalculateFeatureJoinPercentage, AICalculateFeatureJoinPercentages, AICalculateFeatureScoreEasy, AICalculateLocationOdds, AICalculateLocationScoreEasy, AICalculateTileLocationScore, AIChooseTileLocation, AIDrawTile, AIGetUnusedTileData, AIMakeTileUnavailable, AIMemorizeCards, AIMoveFigureToLocation, AIMoveTileToLocation, AIRecalculateOdds, AIRemoveTileOdds, AIStateHandler, AITileAdded, AITileBuried, AITileRemoved, dealInFrontOfHand, setPositionFromHandSmooth
+local AIChooseFerry, AIChooseFigureAlternative, AIChoosePrincessKnight, AIConsiderOption, AIExtraPlacementOptions, AIPlannedPrior, AIChooseAbbeyPlacement, AIChooseReturnedPrisoner, AIChooseTowerCapture, AIChooseWagonMove, AIFindAbbeyTile, AINoteTowers, AIRansomPrisoner, AITowerCaptureValue, AITowerRiskOnTile, AITowerSpots, AITowerTop, AIChooseCountMove, AIChooseDragonMove, AIChooseMoveFromCarcassonne, AIChooseMoveToCarcassonne, AIDragonTileValue, AIFeaturePosition, AIFigureRiskOnTile, AINoteDragon, AIAddFigureEntry, AIChooseFlierLanding, AIChooseGoldPlacement, AIChoosePhantomPlacement, AIChoosePlagueVictim, AICountGoldBars, AIDecide, AIFigureBenefitHard, AIFigureFeature, AIFindSupplyFigure, AIFlierLandingFeatures, AIFlierTargets, AIGoldOnFeature, AILiftFigure, AIPrepareEvaluation, AITileHasGold, AIAddTileOdds, AICalculateActiveScores, AICalculateActiveScoresEasy, AICalculateBaselineScoresEasy, AICalculateCurrentPlayerScoreBenefit, AICalculateFeatureJoinPercentage, AICalculateFeatureJoinPercentages, AICalculateFeatureScoreEasy, AICalculateLocationOdds, AICalculateLocationScoreEasy, AICalculateTileLocationScore, AIChooseTileLocation, AIDrawTile, AIGetUnusedTileData, AIMakeTileUnavailable, AIMemorizeCards, AIMoveFigureToLocation, AIMoveTileToLocation, AIRecalculateOdds, AIRemoveTileOdds, AIStateHandler, AITileAdded, AITileBuried, AITileRemoved, dealInFrontOfHand, setPositionFromHandSmooth
 
 --COSMETIC CONSTS
 AI_DRAW_TILE_TIME = 1.0 --time delay to allow the drawn tile to travel to the AI player's hand
@@ -28,6 +28,7 @@ SHEPHERD_EXTEND_VALUE = 1.5 --Extra value provided by adding to a feature with a
 SHEPHERD_DRAW_TOKEN_THRESHOLD = 0.0 --An extra token will be drawn if the calculated value is worth more than this. Otherwise, the flock will be scored.
 BUILDER_EXTRA_TURN_VALUE = 1.0 --Extra value provided by adding to a feature with a builder
 AI_ABBOT_BONUS = 0.5 --Extra value for using the abbot instead of a follower on a cloister (it does not take a follower from the supply and can be retrieved)
+AI_WAGON_BONUS = 0.5 --Extra value for using the wagon instead of a follower (it moves on to another feature when its feature is scored)
 
 --EASY MODE CONSTS
 OPEN_FEATURE_PENALTY = 0.30 --score penalty to apply for each open end of this feature, to provide incentive for easier features to complete
@@ -43,7 +44,15 @@ STUCK_BIG_FOLLOWER_PENALTY = 0.45 --this penalty will be applied to each big fol
 STUCK_BUILDER_PENALTY = 0.3 --this penalty will be applied to a builder that is 100% stuck until the end of the game. The penalty is multiplied by the number of tiles left. This penalty is also partially applied to builders that have a chance ot get stuck.
 STUCK_SHEPHERD_PENALTY = 0.3 --this penalty will be applied to a shepherd that is 100% stuck until the end of the game. The penalty is multiplied by the number of tiles left. This penalty is also partially applied to builders that have a chance ot get stuck.
 STUCK_PIG_PENALTY = 0.1 --this penalty will be applied to a pig multiplied by the number of tiles left. This is intended to discourage the pig from being used too early. Similar to the farmer, the pig is always 100% "stuck"
-BUILDER_PLACEMENT_BONUS_VALUE = 0.5 --Extra value for having a feature with a builder (this is needed to give incentive for the AI to place it, since the stuck penalty will make it highly unfavored)
+BUILDER_PLACEMENT_BONUS_VALUE = 1.5 --Extra value for having a feature with a builder (this is needed to give incentive for the AI to place it, since the stuck penalty will make it highly unfavored)
+AI_BUILDER_VALUE_EASY = 1.5 --Easy: what the builder is worth (a double turn each time its feature is extended later)...
+AI_BUILDER_MIN_MOVES = 4 --...while at least this many moves are left
+AI_SHEPHERD_VALUE_EASY = 2.5 --Easy: what the shepherd is worth on an unfinished field (the sheep it gathers)
+AI_SHEPHERD_BONUS_HARD = 0.5 --Hard: added to the expected value of the next sheep token
+AI_FAIRY_GUARD_VALUE = 8 --the fairy may be moved instead of placing a figure to guard a follower on a feature worth this much...
+AI_FAIRY_GUARD_DISTANCE = 6 --...that the awake dragon can reach (tiles away)
+AI_DRAGON_EAT_ENEMY = 1.0 --the dragon eating a follower of another player: it is out of their supply (besides its points)
+AI_DRAGON_EAT_OWN = 1.5 --the dragon eating a figure of the player
 MAX_JOIN_PERCENTAGE = 0.8 --connections with very high join percentages tend to screw up the AI's decisions since it will already get 99% of the score benefit from a connection that hasn't even been made. Therefore, use this limit so that there is incentive to finish the connection.
 
 --leave unitialized until an AI player's first turn
@@ -54,6 +63,22 @@ buriedTiles = {}
 buriedTileCount = 0
 aiCurrentTile = nil
 
+--TEMPORARY: traces the start of an AI turn in the chat (to find where it stops)
+function AITrace(msg)
+    printToAll('[AI trace] ' .. msg, {0.6, 0.6, 0.6})
+end
+
+--whether the AI puts its mayor on this unoccupied feature: only a city, and only when no other follower is left
+--or the city has a pennant (the mayor counts one per pennant)
+function AIUseMayor(featureNum, nameOfFeature)
+    local player = activePlayers[currentPlayer]
+    if nameOfFeature ~= 'City' or not baselineFigures[player]['Mayor'] or controlPanelSettings['BaseDisableCities'] then return false end
+    if baselineFollowerCounts[player] == 0 and not baselineFigures[player]['Big Follower'] then return true end
+    local feature = (tempFeatureList ~= nil and tempFeatureList[featureNum]) or featureList[featureNum]
+    if feature == nil then return false end
+    return table.contains(feature.specialFeatures, 'Pennant')
+end
+
 function AIStateHandler()
     --debugMessage(1, "AIStateHandler - " .. turnState)
     if unusedTiles == nil or validTileLocations == nil or tileConnectionOdds == nil then
@@ -62,6 +87,8 @@ function AIStateHandler()
         return
     end
     if turnState == 'awaiting tile placement' then
+        --what the phase does for every player (the points earned with this tile start from 0, the magic portal, ...)
+        playerStateHandler()
         if (controlPanelSettings['StartingTileRiverII'] or controlPanelSettings['StartingTileRiver'] or controlPanelSettings['StartingTileRiverBB5']) and riverIsFinishedRiver() then
             -- local itemRemoved = false
             -- for _, obj_GUID in pairs({forkTile_GUID, riverBodyTiles_GUID, finalRiverTile_GUID, springTile_GUID, lakeTile_GUID}) do
@@ -84,37 +111,42 @@ function AIStateHandler()
             -- end
         end
         gameNotification({"MESSAGE_AI_CALCULATING"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+        AITrace('player ' .. tostring(activePlayers[currentPlayer]) .. ', acting ' .. tostring(actingPlayer()) .. ', tile ' .. tostring(aiCurrentTile_GUID))
+        --a follower held by another player's tower may be bought back first (The Tower)
+        AITrace('turn: ransom')
+        AIRansomPrisoner()
+        AITrace('turn: start calculation')
         --a tile bought at a bazaar is played instead of drawing one
         local bazaarTile = BCnBBazaarTileToPlay()
         if bazaarTile ~= nil then aiCurrentTile_GUID = bazaarTile end
         startLuaCoroutine(self, 'AIDrawTileAndChooseTileLocation')
     elseif turnState == 'awaiting magic figure placement' then
         return MnWAIPlace()
-    elseif turnState == 'place gold on tile' then
-        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Goldmines")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
-        goldAddGoldToTile(lastPlacedTileX, lastPlacedTileZ)
-		nextState('next')
     elseif turnState == 'awaiting gold placement' then
-        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Goldmines")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
-        return goldDisplayButtons()
+        return AIChooseGoldPlacement()
     elseif turnState == 'awaiting figure decision' then
-        if anyHook('figurePlacementForbidden') then
+        --(noted before any other valuation replaces the move chosen with the tile)
+        local prior = AIPlannedPrior()
+        if aiHighestScoreFigureName == 'Princess' then
+            return AIChoosePrincessKnight()
+        elseif anyHook('figurePlacementForbidden') then
             gameNotification({"MESSAGE_FIGURE_PLACEMENT_FORBIDDEN"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
             return nextState('skip figure')
-        elseif aiHighestScorePos == nil then
+        elseif AIChooseFigureAlternative() then
+            return
+        elseif aiHighestScorePos == nil or aiChosenFigure_GUID == nil or getObjectFromGUID(aiChosenFigure_GUID) == nil then
             gameNotification({"MESSAGE_AI_SKIPPING_FIGURE"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
             return nextState('skip figure')
         else
+            aiPlacingPrior = prior
             return AIMoveFigureToLocation()
         end
-    elseif turnState == 'wait for flier roll' then
-        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Flier")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
-        --gameNotification("MESSAGE_FLIER_DIE_PROMPT", NEUTRAL_COLOR, activePlayers[currentPlayer])
-        return
-    elseif turnState == 'awaiting flier decision' then
-        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Flier")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
-        --gameNotification("MESSAGE_FLIER_PROMPT", NEUTRAL_COLOR, activePlayers[currentPlayer])
-        return
+    elseif turnState == 'wait for flier roll' or turnState == 'wait for flier roll - phantom' then
+        playerStateHandler()
+        return flierAIRoll(actingPlayer())
+    elseif turnState == 'awaiting flier decision' or turnState == 'awaiting flier decision - phantom' then
+        playerStateHandler()
+        return AIChooseFlierLanding()
     elseif turnState == 'post figure event - prompt shepherd' then
         if HaSAwaitingShepherd() ~= nil then
             startLuaCoroutine(self, 'AIChooseShepherdAction')
@@ -122,26 +154,34 @@ function AIStateHandler()
             return nextState('next')
         end
     elseif turnState == 'awaiting phantom decision' then
-        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("Phantoms")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
-        return
-    elseif turnState == 'wait for flier roll - phantom' then
-        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Flier")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
-        return
-    elseif turnState == 'awaiting flier decision - phantom' then
-        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Flier")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
-        return
-    elseif turnState == 'post figure event - dragon movement' then
-        gameNotification({"MESSAGE_AI_NOT_IMPLEMENTED", {'{s1}', translate("The Princess & The Dragon")}}, NEUTRAL_COLOR, activePlayers[currentPlayer])
-        return
+        return AIChoosePhantomPlacement()
+    elseif turnState == 'post figure event - dragon movement' or turnState == 'prompt moving to carcassonne' or turnState == 'prompt moving count' then
+        --the prompt is shown (or the turn goes on if there is nothing to decide), then the AI decides
+        local state = turnState
+        playerStateHandler()
+        if turnState ~= state then return end
+        if state == 'post figure event - dragon movement' then return AIChooseDragonMove() end
+        if state == 'prompt moving to carcassonne' then return AIChooseMoveToCarcassonne() end
+        return AIChooseCountMove()
         --if currentMiniTurn > #activePlayers then currentMiniTurn = 1 end
         --if PnDIsDragonMovesRemaining() then
         --    return createDragonButtons()
         --else
         --    return nextState('next')
         --end
-    --elseif turnState == 'replace finished wagons' then
-    --    gameNotification("AI not implemented for expansion: The Abbey & The Mayor", NEUTRAL_COLOR, activePlayers[currentPlayer])
-        --return AnMReplaceFinishedWagons()
+    elseif turnState == 'post figure events - place ferry' or string.sub(turnState, 1, 31) == 'post figure events - move ferry' then
+        --the choices are shown (or the turn goes on if there is no ferry to place or move), then the AI chooses
+        local state = turnState
+        playerStateHandler()
+        if turnState ~= state then return end
+        return AIChooseFerry()
+    elseif turnState == 'prompt tower capture' or turnState == 'tower capture - exchange prisoners' then
+        --the buttons are shown (or the turn goes on if there is nothing to choose), then the AI chooses
+        local state = turnState
+        playerStateHandler()
+        if turnState ~= state then return end
+        if state == 'prompt tower capture' then return AIChooseTowerCapture() end
+        return AIChooseReturnedPrisoner()
     else
         return playerStateHandler()
     end
@@ -199,9 +239,9 @@ function AIMemorizeCards(tileStack)
     end
 
     --also include the tile currently in play if the game was loaded mid-turn
-    if aiCurrentTile_GUID ~= nil then
-        local aiCurrentTile = getObjectFromGUID(aiCurrentTile_GUID)
-
+    --(not if it went back into the stack: then it is in the stack above)
+    local aiCurrentTile = aiCurrentTile_GUID ~= nil and getObjectFromGUID(aiCurrentTile_GUID) or nil
+    if aiCurrentTile ~= nil then
         if aiCurrentTile.getVar("tileDataId") ~= nil then
             unusedTiles[aiCurrentTile_GUID] = aiCurrentTile.getVar("tileDataId")
         else
@@ -263,7 +303,8 @@ function AITileAdded(xIndex, zIndex, addedTile, rotation, temp)
             tileConnectionOdds[addedTileCoord] = nil
         end
     end
-    if not temp and not addedTileData.isStartingPiece then --since we don't include starting pieces in the tilesRemaining count, don't subtract them or we'll be forced to recalculate
+    --(nor the abbeys, which the players keep apart from the tile stack)
+    if not temp and not addedTileData.isStartingPiece and addedTileData.sides[1] ~= 'Abbey' then --since we don't include starting pieces in the tilesRemaining count, don't subtract them or we'll be forced to recalculate
         tilesRemaining = tilesRemaining - 1
     end
     if not temp then
@@ -382,9 +423,12 @@ function AICalculateLocationOdds(openingCoord, xIndex, zIndex, addedTileXIndex, 
     else
         validTiles = validTileLocations[openingCoord]
     end
+    --an opening the AI does not keep track of (e.g. after a lake tile was rebuilt for its ferry) has no odds
+    if validTiles == nil then return nil end
     for validTile_GUID, validTileRotations in pairs(validTiles) do
         local validTileData = AIGetUnusedTileData(validTile_GUID)
-        for validTileRotation, _ in pairs(validTileRotations) do
+        --(a tile the AI no longer knows, e.g. one already played, has no connections to count)
+        for validTileRotation, _ in pairs(validTileData ~= nil and validTileRotations or {}) do
             connectionOdds["totalValid"] = connectionOdds["totalValid"] + 1
             local visitedFeatures = {}
             for position=1, 12 do
@@ -761,6 +805,7 @@ function AIRecalculateOdds()
 end
 
 function AIDrawTileAndChooseTileLocation()
+    AITrace('calculation started')
     local tileStack = tileSupplyDeck()
     actualTilesRemaining = tileSupplyCount()
     if aiCurrentTile_GUID ~= nil and not tileSupplyIsFinalTile(aiCurrentTile_GUID) then --tile had already been drawn from the stack. Add one to it.
@@ -776,12 +821,24 @@ function AIDrawTileAndChooseTileLocation()
         allGameMessage({"MESSAGE_AI_FINISHED_RECALCULATING_ODDS"}, ERROR_COLOR, nil)
     end
 
-    local newTile
+    --the abbey is played instead of drawing a tile (The Abbey & The Mayor)
     if aiCurrentTile_GUID == nil then
-        newTile = AIDrawTile(tileStack)
-    else
+        numRemainingMoves = math.floor(actualTilesRemaining / #activePlayers)
+        AITrace('abbey?')
+        if AIChooseAbbeyPlacement() then return 1 end
+        AITrace('no abbey, drawing')
+    end
+
+    local newTile
+    if aiCurrentTile_GUID ~= nil then
         newTile = getObjectFromGUID(aiCurrentTile_GUID)
     end
+    --a tile that no longer exists (it went back into the stack) is forgotten: a new one is drawn
+    if newTile == nil then
+        aiCurrentTile_GUID = nil
+        newTile = AIDrawTile(tileStack)
+    end
+    AITrace('tile: ' .. tostring(newTile ~= nil and newTile.getGUID() or nil))
     numRemainingMoves = math.floor(actualTilesRemaining / #activePlayers) --since the currently drawn tile isn't included, we'll need to add one on some calculations
     if newTile ~= nil then
         AIChooseTileLocation(newTile)
@@ -825,6 +882,20 @@ function AIDrawTile(tileStack)
             else
                 newTile = dealInFrontOfHand(tileStack, handColor[activePlayers[currentPlayer]], true)
             end
+            --a tile with the dragon drawn before the volcano woke it up goes back into the stack, and another one is
+            --drawn (a few times at most, in case the stack holds little else)
+            for _ = 1, 10 do
+                wait(0.3) --the script variables of the drawn tile are there a moment later
+                if not PnDDragonTileGoesBack(newTile) then break end
+                gameNotification({"MESSAGE_DRAGON_TILE_DRAWN_BEFORE_AWAKENED"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+                tileSupplyPutBack(newTile)
+                tileStack = tileSupplyDeck()
+                if AI_DRAW_TILE_TO_HAND then
+                    newTile = tileStack.dealToColorWithOffset( {0,0,0}, true, handColor[activePlayers[currentPlayer]])
+                else
+                    newTile = dealInFrontOfHand(tileStack, handColor[activePlayers[currentPlayer]], true)
+                end
+            end
             --getObjectFromGUID(tileStack_GUID).dealToColor(1, getCurrentPlayerOwner())
         elseif tileSupplyFinalTile() ~= nil then
             newTile = tileSupplyFinalTile()
@@ -847,7 +918,9 @@ end
 function AIChooseTileLocation(newTile)
     --debugMessage(2, "AI choosing tile location...")
 
+    AITrace('choosing location')
     coroutine.yield(0) -- this yield is needed if the tile drawn destroyed the deck, in which case we need to wait for finalTile_GUID to be set
+    AITrace('resumed after the first frame')
 
     calculationStart = os.clock()
     lastFrameTime = os.clock()
@@ -865,6 +938,7 @@ function AIChooseTileLocation(newTile)
         AICalculateBaselineScores()
     end
 
+    AITrace('baseline done')
     tileSupplyTileDrawn(newTile)
     aiCurrentTile_GUID = newTile.getGUID()
     coroutine.yield(0)
@@ -940,6 +1014,7 @@ function AIChooseTileLocation(newTile)
         highestScoreRot = TILE_STANDARD_ROTATION
     end
 
+    AITrace('moves evaluated')
     UI.setAttribute("AIProgressPanel", "active", "false")
     UI.hide("AIProgressPanel")
 
@@ -962,6 +1037,8 @@ function AIChooseTileLocation(newTile)
         if not isRiverPiece then tileStack = tileSupplyDeck() end --only return the tile if it came from the tile stack
         if tileStack ~= nil then
             tileStack.putObject(newTile)
+            --the tile is in the stack again: it is not the tile of the AI any more
+            aiCurrentTile_GUID = nil
             wait(2.0)
             tileStack.shuffle()
             wait(0.1)
@@ -982,9 +1059,13 @@ function AICalculateBaselineScoresEasy()
     aiHighestScorePos = nil
     aiHighestScoreFigureName = nil
     numIdenticalScore = 1
+    aiPriorChoice = nil
 
     getActiveFigures()
     getActiveNeutralFigures()
+    AICountGoldBars()
+    AINoteDragon()
+    AINoteTowers()
 
     -- for featureNum, figures in pairs(activeFigures) do
     --     local numFollowers = 0
@@ -1056,6 +1137,11 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
     --temporarily insert this tile into the grid
     local newTileData = getTileDataForTile(newTile)
     addTile(xIndex, zIndex, newTile, tileRotation, true, false)
+    local goldKey = xIndex .. "-" .. zIndex
+    local hasGold = AITileHasGold(newTile)
+    if hasGold then aiGoldBars[goldKey] = (aiGoldBars[goldKey] or 0) + 1 end
+    local figureRisk = AIFigureRiskOnTile(newTile, xIndex, zIndex)
+    local towerRisk, towerPlacementRisk = AITowerRiskOnTile(newTile, xIndex, zIndex)
     joinedActiveFigures = {}
     for featureNum, figureList in pairs(activeFigures) do
         if tempJoinedFeature[featureNum] ~= nil then
@@ -1096,6 +1182,7 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
             --debugMessage(1, player .. ":subtract score of " .. scoreChange[player] * (SCORE_THREAT_THRESHOLD - (activeScores[activePlayers[currentPlayer]] + followerCountChange[player] * USED_FOLLOWER_PENALTY_EASY)) .. " at x:" .. xIndex .. " z:" .. zIndex .. " rot:" .. tileRotation)
         end
     end
+    moveScore = moveScore - towerPlacementRisk
 
     local highestUnusedFeature = 0
     local spareFollowerAdjustment = (-7 * USED_FOLLOWER_PENALTY_EASY) + (spareFollowerCounts[activePlayers[currentPlayer]] * USED_FOLLOWER_PENALTY_EASY)
@@ -1152,10 +1239,20 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
             end
             --the abbot goes on a cloister or a garden (only the abbot may be placed in a garden)
             local useAbbot = (nameOfFeature == 'Cloister' or nameOfFeature == 'Garden') and baselineFigures[activePlayers[currentPlayer]]['Abbot'] == true
+            --the wagon goes on a city, road or monastery
+            local useWagon = not useAbbot and baselineFigures[activePlayers[currentPlayer]]['Wagon'] == true and
+                (nameOfFeature == 'City' or nameOfFeature == 'Road' or table.contains(CLOISTER_FEATURES, nameOfFeature))
             if useAbbot then
                 score = featureScore + moveScore + AI_ABBOT_BONUS
+            elseif useWagon then
+                score = score + AI_WAGON_BONUS
             end
+            score = score - figureRisk
+            --a follower that starts an unfinished feature may be captured by a tower
+            if numOpenings > 0 or nameOfFeature == 'Field' then score = score - towerRisk end
             if #featureFigures.followers == 0 and
+                string.sub(nameOfFeature, 1, 6) ~= 'Flier-' and
+                nameOfFeature ~= 'Tower Foundation' and
                 (nameOfFeature ~= 'Garden' or useAbbot) and
                 not (nameOfFeature == 'Road' and controlPanelSettings['BaseDisableRoads']) and
                 not (nameOfFeature == 'City' and controlPanelSettings['BaseDisableCities']) and
@@ -1169,7 +1266,8 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
                         end
                     end
                 end
-                if not fieldHasBarn and (useAbbot or baselineFollowerCounts[activePlayers[currentPlayer]] > 0 or baselineFigures[activePlayers[currentPlayer]]['Big Follower']) and (useAbbot or numRemainingMoves + 1 <= spareFollowerCounts[activePlayers[currentPlayer]] or (featureScore + spareFollowerAdjustment > FOLLOWER_SCORE_THRESHOLD or numOpenings == 0)) then
+                local useMayor = AIUseMayor(featureNum, nameOfFeature)
+                if not fieldHasBarn and (useAbbot or useWagon or useMayor or baselineFollowerCounts[activePlayers[currentPlayer]] > 0 or baselineFigures[activePlayers[currentPlayer]]['Big Follower']) and (useAbbot or numRemainingMoves + 1 <= spareFollowerCounts[activePlayers[currentPlayer]] or (featureScore + spareFollowerAdjustment > FOLLOWER_SCORE_THRESHOLD or numOpenings == 0)) then
                     if score == highestScore then
                         --debugMessage(1, "found identical meeple score: " .. score .. " at x:" .. xIndex .. " z:" .. zIndex .. " rot:" .. tileRotation .. " pos:" .. tilePosition)
                         numIdenticalScore = numIdenticalScore + 1
@@ -1187,6 +1285,10 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
                         aiHighestScorePos = featureMapPosition
                         if useAbbot then
                             aiHighestScoreFigureName = 'Abbot'
+                        elseif useWagon then
+                            aiHighestScoreFigureName = 'Wagon'
+                        elseif useMayor then
+                            aiHighestScoreFigureName = 'Mayor'
                         elseif baselineFigures[activePlayers[currentPlayer]]['Big Follower'] and (baselineFollowerCounts[activePlayers[currentPlayer]] == 0 or nameOfFeature == 'City') then
                             aiHighestScoreFigureName = 'Big Follower'
                         else
@@ -1199,7 +1301,8 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
                     highestUnusedFeature = featureScore
                 end
             elseif playerHasFollower and nameOfFeature == 'Field' and baselineFigures[activePlayers[currentPlayer]]['Pig'] then
-                score = featureScore / 3
+                --the pig adds a third to the farmers' value; the tile's own value counts as for the other figures
+                score = moveScore + featureScore / 3 - figureRisk
                 if score == highestScore then
                     --debugMessage(1, "found identical pig score: " .. score .. " at x:" .. xIndex .. " z:" .. zIndex .. " rot:" .. tileRotation .. " pos:" .. tilePosition)
                     numIdenticalScore = numIdenticalScore + 1
@@ -1218,7 +1321,8 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
                     usedFeature = true
                 end
             elseif playerHasFollower and numOpenings > 0 and (nameOfFeature == 'City' or nameOfFeature == 'Road') and baselineFigures[activePlayers[currentPlayer]]['Builder'] then
-                local builderScore = moveScore + 0.01 --give a small bonus so it is more likely to be used in tie situations
+                --the builder gives a double turn each time the feature is extended later
+                local builderScore = moveScore + (numRemainingMoves >= AI_BUILDER_MIN_MOVES and AI_BUILDER_VALUE_EASY or 0.01) - figureRisk
                 if builderScore == highestScore then
                     --debugMessage(1, "found identical builder score: " .. score .. " at x:" .. xIndex .. " z:" .. zIndex .. " rot:" .. tileRotation .. " pos:" .. tilePosition)
                     numIdenticalScore = numIdenticalScore + 1
@@ -1245,7 +1349,7 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
                     end
                 end
                 if not hasShepherd then
-                    local shepherdScore = moveScore + 2
+                    local shepherdScore = moveScore + AI_SHEPHERD_VALUE_EASY - figureRisk
                     if shepherdScore == highestScore then
                         --debugMessage(1, "found identical shepherd score: " .. score .. " at x:" .. xIndex .. " z:" .. zIndex .. " rot:" .. tileRotation .. " pos:" .. tilePosition)
                         numIdenticalScore = numIdenticalScore + 1
@@ -1266,9 +1370,38 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
                     end
                 end
             end
+            if string.sub(nameOfFeature, 1, 6) == 'Flier-' and flierIsAvailable() and baselineFollowerCounts[activePlayers[currentPlayer]] > 0 then
+                --the flier: the expected value over the die roll (1, 2 or 3 tiles away); with nowhere to land the follower comes back
+                local total = 0
+                for _, target in ipairs(AIFlierTargets(nameOfFeature, xIndex, zIndex, tileRotation)) do
+                    local best = 0
+                    for _, landingFeatureNum in ipairs(AIFlierLandingFeatures(target.x, target.z)) do
+                        local landingFigures = joinedActiveFigures[landingFeatureNum] or {followers = {}, specialFigures = {}}
+                        local landingScore = AICalculateFeatureScoreEasy(landingFeatureNum, landingFigures)
+                        if #landingFigures.followers > 0 then landingScore = landingScore / 2 end
+                        best = math.max(best, landingScore + spareFollowerAdjustment)
+                    end
+                    total = total + best
+                end
+                local flierScore = moveScore + total / 3
+                if flierScore > highestScore then
+                    numIdenticalScore = 1
+                    highestScore = flierScore
+                    highestScoreX = xIndex
+                    highestScoreZ = zIndex
+                    highestScoreRot = tileRotation
+                    aiHighestScorePos = featureMapPosition
+                    aiHighestScoreFigureName = 'Follower'
+                end
+            end
             featureVisited[featureNum] = true
         end
     end
+    --the princess, a prior
+    AIExtraPlacementOptions(newTileData, tileRotation, xIndex, zIndex, moveScore, figureRisk, towerRisk, function()
+        AICalculateActiveScoresEasy(xIndex, zIndex)
+        return AICalculateCurrentPlayerScoreBenefit()
+    end)
     moveScore = moveScore - highestUnusedFeature * 0.02 -- meant to slightly disourage from building a feature for someone else to take
     if moveScore == highestScore then
         --debugMessage(1, "found identical tile score: " .. moveScore .. " at x:" .. xIndex .. " z:" .. zIndex .. " rot:" .. tileRotation)
@@ -1287,6 +1420,7 @@ function AICalculateLocationScoreEasy(newTile, tileRotation, xIndex, zIndex)
         aiHighestScoreFigureName = nil
     end
 
+    if hasGold then aiGoldBars[goldKey] = aiGoldBars[goldKey] - 1 end
     removeTentativeTile(xIndex, zIndex)
 end
 
@@ -1390,7 +1524,7 @@ function AICalculateActiveScoresEasy(newXIndex, newZIndex)
                 followerCountChange[follower.owner] = followerCountChange[follower.owner] + 1
             end
             local weight = 0
-            if follower.figureName == 'Follower' or follower.figureName == 'Wagon' or follower.figureName == 'Abbot' then weight = 1
+            if follower.figureName == 'Follower' or follower.figureName == 'Phantom' or follower.figureName == 'Wagon' or follower.figureName == 'Abbot' then weight = 1
             elseif follower.figureName == 'Big Follower' then weight = 2
             elseif follower.figureName == 'Mayor' then
                 for _, specialFeature in ipairs(traversedSpecialFeatures) do
@@ -1661,6 +1795,9 @@ function AICalculateFeatureScoreEasy(featureNum, figures)
         end
         numOpenings = 9 - score
     end
+    if (nameOfFeature == 'City' or nameOfFeature == 'Road' or table.contains(CLOISTER_FEATURES, nameOfFeature)) and next(aiGoldBars) ~= nil then
+        score = score + AIGoldOnFeature({featureNum}, nameOfFeature, feature.featureLocation) * AI_GOLD_BAR_VALUE
+    end
     return score, numOpenings, nameOfFeature
 end
 
@@ -1674,6 +1811,7 @@ function AICalculateBaselineScores()
     aiHighestScorePos = nil
     aiHighestScoreFigureName = nil
     numIdenticalScore = 1
+    aiPriorChoice = nil
 
     tempLinkedFeatures = {['City-Field'] = {}, ['Road Intersection'] = {}}
     tempValidTileLocations = {}
@@ -1684,6 +1822,9 @@ function AICalculateBaselineScores()
 
     getActiveFigures()
     getActiveNeutralFigures()
+    AICountGoldBars()
+    AINoteDragon()
+    AINoteTowers()
 
     --since we haven't joined any features yet, the currently active figures can be used
     joinedActiveFigures = {}
@@ -1813,6 +1954,11 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
 
     --temporarily insert this tile into the grid
     addTile(xIndex, zIndex, newTile, tileRotation, true, false)
+    local goldKey = xIndex .. "-" .. zIndex
+    local hasGold = AITileHasGold(newTile)
+    if hasGold then aiGoldBars[goldKey] = (aiGoldBars[goldKey] or 0) + 1 end
+    local figureRisk = AIFigureRiskOnTile(newTile, xIndex, zIndex)
+    local towerRisk, towerPlacementRisk = AITowerRiskOnTile(newTile, xIndex, zIndex)
 
     --recreate joinedActiveFigures. If a featureNum has changed as a result of adding the tile, the figure's featureNum should be updated too
     joinedActiveFigures = {}
@@ -1851,6 +1997,7 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
     AICalculateFeatureJoinPercentages()
     AICalculateActiveScores(xIndex, zIndex, tileRotation)
     local moveScore = AICalculateCurrentPlayerScoreBenefit()
+    moveScore = moveScore - towerPlacementRisk
     debugMessage(1, "moveScore:" .. moveScore)
 
     local currentPlayerSpareFollowers = currentPlayerFollowerCountChange + baselineFollowerCounts[activePlayers[currentPlayer]] + (baselineFigures[activePlayers[currentPlayer]]['Big Follower'] and 1 or 0)
@@ -1922,6 +2069,8 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
             local nameOfFeature = feature.nameOfFeature
             local specialFeatures = feature.specialFeatures
             local numOpenings = feature.numOpenings
+            --a follower that starts an unfinished feature may be captured by a tower
+            local openTowerRisk = (numOpenings > 0 or nameOfFeature == 'Field') and towerRisk or 0
             local openingCoords = feature.openingCoords
             local numTiles = feature.numTiles
             local featureLocation = feature.featureLocation
@@ -1942,7 +2091,12 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
             traversedOpenings = {}
             --the abbot goes on a cloister or a garden (only the abbot may be placed in a garden)
             local useAbbot = (nameOfFeature == 'Cloister' or nameOfFeature == 'Garden') and baselineFigures[activePlayers[currentPlayer]]['Abbot'] == true
+            --the wagon goes on a city, road or monastery
+            local useWagon = baselineFigures[activePlayers[currentPlayer]]['Wagon'] == true and
+                (nameOfFeature == 'City' or nameOfFeature == 'Road' or table.contains(CLOISTER_FEATURES, nameOfFeature))
             if #featureFigures.followers == 0 and
+                string.sub(nameOfFeature, 1, 6) ~= 'Flier-' and
+                nameOfFeature ~= 'Tower Foundation' and
                 (nameOfFeature ~= 'Garden' or useAbbot) and
                 not (nameOfFeature == 'Road' and controlPanelSettings['BaseDisableRoads']) and
                 not (nameOfFeature == 'City' and controlPanelSettings['BaseDisableCities']) and
@@ -1963,7 +2117,7 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
                 if useAbbot then
                     table.insert(joinedActiveFigures[featureNum].followers, {figureName="Abbot", owner=activePlayers[currentPlayer], tile_guid=newTile.getGUID()})
                     AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
-                    local abbotScore = AICalculateCurrentPlayerScoreBenefit() + AI_ABBOT_BONUS
+                    local abbotScore = AICalculateCurrentPlayerScoreBenefit() + AI_ABBOT_BONUS - figureRisk - openTowerRisk
                     debugMessage(1, "abbotScore at feature " .. featureNum .. ":" .. abbotScore)
                     if abbotScore == highestScore then
                         numIdenticalScore = numIdenticalScore + 1
@@ -1982,11 +2136,36 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
                     end
                     table.remove(joinedActiveFigures[featureNum].followers)
                 end
+                if useWagon then
+                    table.insert(joinedActiveFigures[featureNum].followers, {figureName="Wagon", owner=activePlayers[currentPlayer], tile_guid=newTile.getGUID()})
+                    AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
+                    local wagonScore = AICalculateCurrentPlayerScoreBenefit() + AI_WAGON_BONUS - figureRisk - openTowerRisk
+                    if numOpenings > 0 then
+                        wagonScore = wagonScore + spareFollowerAdjustment
+                    end
+                    debugMessage(1, "wagonScore at feature " .. featureNum .. ":" .. wagonScore)
+                    if wagonScore == highestScore then
+                        numIdenticalScore = numIdenticalScore + 1
+                    end
+                    if wagonScore > highestScore or (math.random(numIdenticalScore) == 1 and wagonScore == highestScore) then
+                        if wagonScore > highestScore then
+                            numIdenticalScore = 1
+                        end
+                        highestScore = wagonScore
+                        highestScoreX = xIndex
+                        highestScoreZ = zIndex
+                        highestScoreRot = tileRotation
+                        aiHighestScorePos = featureMapPosition
+                        aiHighestScoreFigureName = 'Wagon'
+                        usedFeature = true
+                    end
+                    table.remove(joinedActiveFigures[featureNum].followers)
+                end
                 if not fieldHasBarn and nameOfFeature ~= 'Garden' and (baselineFollowerCounts[activePlayers[currentPlayer]] > 0 or baselineFigures[activePlayers[currentPlayer]]['Big Follower']) then
                     if baselineFollowerCounts[activePlayers[currentPlayer]] > 0 then
                         table.insert(joinedActiveFigures[featureNum].followers, {figureName="Follower", owner=activePlayers[currentPlayer], tile_guid=newTile.getGUID()})
                         AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
-                        local followerScore = AICalculateCurrentPlayerScoreBenefit()
+                        local followerScore = AICalculateCurrentPlayerScoreBenefit() - figureRisk - openTowerRisk
                         if numOpenings > 0 or nameOfFeature == 'Field' then
                             followerScore = followerScore + spareFollowerAdjustment
                         end
@@ -2014,7 +2193,7 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
                     if baselineFigures[activePlayers[currentPlayer]]['Big Follower'] then
                         table.insert(joinedActiveFigures[featureNum].followers, {figureName="Big Follower", owner=activePlayers[currentPlayer], tile_guid=newTile.getGUID()})
                         AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
-                        local followerScore = AICalculateCurrentPlayerScoreBenefit()
+                        local followerScore = AICalculateCurrentPlayerScoreBenefit() - figureRisk - openTowerRisk
                         if numOpenings > 0 then
                             followerScore = followerScore + spareFollowerAdjustment
                         end
@@ -2040,10 +2219,32 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
                         table.remove(joinedActiveFigures[featureNum].followers)
                     end
                 end
+                --the mayor: when no other follower is left, or on a city with a pennant
+                if AIUseMayor(featureNum, nameOfFeature) then
+                    table.insert(joinedActiveFigures[featureNum].followers, {figureName="Mayor", owner=activePlayers[currentPlayer], tile_guid=newTile.getGUID()})
+                    AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
+                    local mayorScore = AICalculateCurrentPlayerScoreBenefit() - figureRisk - openTowerRisk
+                    if numOpenings > 0 then
+                        mayorScore = mayorScore + spareFollowerAdjustment
+                    end
+                    debugMessage(1, "mayorScore at feature " .. featureNum .. ":" .. mayorScore)
+                    if mayorScore > highestScore then
+                        numIdenticalScore = 1
+                        highestScore = mayorScore
+                        highestScoreX = xIndex
+                        highestScoreZ = zIndex
+                        highestScoreRot = tileRotation
+                        aiHighestScorePos = featureMapPosition
+                        aiHighestScoreFigureName = 'Mayor'
+                        usedFeature = true
+                    end
+                    table.remove(joinedActiveFigures[featureNum].followers)
+                end
                 if unoccupiedFeature then --get rid of temporary figures
                     joinedActiveFigures[featureNum] = nil
                 end
-                if not usedFeature and nameOfFeature ~= 'Field' and nameOfFeature ~= 'Cloister' then
+                --(not a monastery or a garden: their value needs where they are, and nothing joins them)
+                if not usedFeature and nameOfFeature ~= 'Field' and not table.contains(CLOISTER_FEATURES, nameOfFeature) and nameOfFeature ~= 'Garden' then
                     local featureScore = 0
                     for featureKey, joinPercentage in pairs(featureJoinPercentages) do
                         local features = string.split(featureKey, "+")
@@ -2088,7 +2289,7 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
             elseif playerHasFollower and nameOfFeature == 'Field' and baselineFigures[activePlayers[currentPlayer]]['Pig'] then
                 table.insert(joinedActiveFigures[featureNum].specialFigures, {figureName="Pig", owner=activePlayers[currentPlayer], tile_guid=newTile.getGUID()})
                 AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
-                local pigScore = AICalculateCurrentPlayerScoreBenefit()
+                local pigScore = AICalculateCurrentPlayerScoreBenefit() - figureRisk
                 debugMessage(1, "pigScore at feature " .. featureNum .. ":" .. pigScore)
                 if pigScore > highestScore then
                     --debugMessage(1, "found new best meeple score: " .. score .. " at x:" .. xIndex .. " z:" .. zIndex .. " rot:" .. tileRotation .. " pos:" .. featureMapPosition)
@@ -2105,7 +2306,7 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
                 table.remove(joinedActiveFigures[featureNum].specialFigures)
             elseif playerHasFollower and numOpenings > 0 and (nameOfFeature == 'City' or nameOfFeature == 'Road') and baselineFigures[activePlayers[currentPlayer]]['Builder'] then
                 --table.insert(joinedActiveFigures[featureNum].specialFigures, {figureName="Builder", owner=activePlayers[currentPlayer], tile_guid=newTile.getGUID()})
-                local builderScore = moveScore + BUILDER_PLACEMENT_BONUS_VALUE
+                local builderScore = moveScore + BUILDER_PLACEMENT_BONUS_VALUE - figureRisk
 
                 --we don't need to call AICalculateActiveScores again because the only difference in score should be the block penalty, so calculate it here
                 local blockPenalty = STUCK_BUILDER_PENALTY * numRemainingMoves
@@ -2144,7 +2345,7 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
                     AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
                     --the shepherd extend value will be added in AICalculateActiveScores, which it shouldn't be
                     activeScores[activePlayers[currentPlayer]] = activeScores[activePlayers[currentPlayer]] - SHEPHERD_EXTEND_VALUE
-                    local shepherdScore = AICalculateCurrentPlayerScoreBenefit() + newShepherdValue
+                    local shepherdScore = AICalculateCurrentPlayerScoreBenefit() + newShepherdValue + AI_SHEPHERD_BONUS_HARD - figureRisk
                     debugMessage(1, "shepherdScore at feature " .. featureNum .. ":" .. shepherdScore)
                     if shepherdScore > highestScore then
                         --debugMessage(1, "found new best meeple score: " .. score .. " at x:" .. xIndex .. " z:" .. zIndex .. " rot:" .. tileRotation .. " pos:" .. featureMapPosition)
@@ -2161,11 +2362,41 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
                     table.remove(joinedActiveFigures[featureNum].specialFigures)
                 end
             end
+            if string.sub(nameOfFeature, 1, 6) == 'Flier-' and flierIsAvailable() and (baselineFollowerCounts[activePlayers[currentPlayer]] > 0 or baselineFigures[activePlayers[currentPlayer]]['Big Follower']) then
+                --the flier: the expected value over the die roll (1, 2 or 3 tiles away); with nowhere to land the follower comes back
+                local figureName = 'Follower'
+                if baselineFollowerCounts[activePlayers[currentPlayer]] == 0 then figureName = 'Big Follower' end
+                local total = 0
+                for _, target in ipairs(AIFlierTargets(nameOfFeature, xIndex, zIndex, tileRotation)) do
+                    local best = nil
+                    for _, landingFeatureNum in ipairs(AIFlierLandingFeatures(target.x, target.z)) do
+                        local landingScore = AIFigureBenefitHard(landingFeatureNum, figureName, tileGrid[target.x][target.z].tile_guid, xIndex, zIndex, tileRotation) + spareFollowerAdjustment
+                        if best == nil or landingScore > best then best = landingScore end
+                    end
+                    total = total + (best or moveScore)
+                end
+                local flierScore = total / 3
+                debugMessage(1, "flierScore at feature " .. featureNum .. ":" .. flierScore)
+                if flierScore > highestScore then
+                    numIdenticalScore = 1
+                    highestScore = flierScore
+                    highestScoreX = xIndex
+                    highestScoreZ = zIndex
+                    highestScoreRot = tileRotation
+                    aiHighestScorePos = featureMapPosition
+                    aiHighestScoreFigureName = figureName
+                end
+            end
             featureVisited[featureNum] = true
             featureJoinPercentages = tempFeatureJoinPercentages
             featureBlockPercentages = tempFeatureBlockPercentages
         end
     end
+    --the princess, a prior
+    AIExtraPlacementOptions(newTileData, tileRotation, xIndex, zIndex, moveScore, figureRisk, towerRisk, function()
+        AICalculateActiveScores(xIndex, zIndex, tileRotation)
+        return AICalculateCurrentPlayerScoreBenefit()
+    end)
     moveScore = moveScore - highestUnusedFeature * 0.3 -- meant to slightly disourage from building a feature for someone else to take
     debugMessage(1, "adjusting score for highest unused feature: " .. highestUnusedFeature)
     if moveScore == highestScore then
@@ -2184,6 +2415,7 @@ function AICalculateTileLocationScore(newTile, tileRotation, xIndex, zIndex)
         aiHighestScorePos = nil
         aiHighestScoreFigureName = nil
     end
+    if hasGold then aiGoldBars[goldKey] = aiGoldBars[goldKey] - 1 end
     removeTentativeTile(xIndex, zIndex)
 end
 
@@ -2521,7 +2753,7 @@ function AICalculateFeatureScore(blockPercentage, featureNums, nameOfFeature, sp
             --debugMessage(1, "score:" .. score .. " blockPenalty:" .. blockPenalty .. " blockPercentage:" .. blockPercentage)
         end
         local weight = 0
-        if follower.figureName == 'Follower' or follower.figureName == 'Wagon' or follower.figureName == 'Abbot' then weight = 1
+        if follower.figureName == 'Follower' or follower.figureName == 'Phantom' or follower.figureName == 'Wagon' or follower.figureName == 'Abbot' then weight = 1
         elseif follower.figureName == 'Big Follower' then weight = 2
         elseif follower.figureName == 'Mayor' then
             for _, specialFeature in ipairs(traversedSpecialFeatures) do
@@ -2819,6 +3051,11 @@ function AICalculateFeatureScore(blockPercentage, featureNums, nameOfFeature, sp
             end
         end
     end
+    if (nameOfFeature == 'City' or nameOfFeature == 'Road' or table.contains(CLOISTER_FEATURES, nameOfFeature)) and next(aiGoldBars) ~= nil then
+        local completion = 1
+        if not featureComplete then completion = 1 - (blockPercentage or 0) end
+        score = score + AIGoldOnFeature(featureNums, nameOfFeature, featureLocation) * AI_GOLD_BAR_VALUE * completion
+    end
     if topWeight == -1 and getFeatureValue then
         return score
     end
@@ -2897,33 +3134,50 @@ function AILockTile(params)
         params.newTile.setLock(true)
     end
 
-    for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
-        if aiHighestScoreFigureName == obj.getVar('figureName') and obj.getVar('owner') == activePlayers[currentPlayer] then
-            local xIndex, zIndex, _, _ = getFigureTileLocation(obj)
-            if not tileGridOccupied(xIndex, zIndex) then
-                aiChosenFigure_GUID = obj.getGUID()
-                break
-            end
-        end
+    --the figure chosen with the tile, from the supply (none if no figure is placed)
+    aiChosenFigure_GUID = nil
+    if aiHighestScoreFigureName ~= nil then
+        local figure = AIFindSupplyFigure(activePlayers[currentPlayer], aiHighestScoreFigureName)
+        if figure ~= nil then aiChosenFigure_GUID = figure.getGUID() end
     end
+    AITrace('tile placed, figure ' .. tostring(aiHighestScoreFigureName) .. ' ' .. tostring(aiChosenFigure_GUID))
     return nextState('tile placed')
 end
 
-function AIMoveFigureToLocation()
-    local featureNum = getFeatureNumAt(lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
+--moves the chosen figure (aiChosenFigure_GUID) to position of the tile at (xIndex, zIndex); then the turn goes on with
+--action. By default: the position chosen with the tile (aiHighestScorePos) on the tile placed last, and 'placed figure'
+--(or 'placed flier' on the flier spot)
+function AIMoveFigureToLocation(xIndex, zIndex, position, action)
+    xIndex = xIndex or lastPlacedTileX
+    zIndex = zIndex or lastPlacedTileZ
+    position = position or aiHighestScorePos
+    local featureNum = getFeatureNumAt(xIndex, zIndex, position)
     local nameOfFeature = featureList[featureNum].nameOfFeature
-    local x, z = getFeatureLocation(lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
+    local x, z = getFeatureLocation(xIndex, zIndex, position)
     aiChosenFigure = getObjectFromGUID(aiChosenFigure_GUID)
     --NOTE: if pos > 12, rotation is always the same. This could be considered a flaw in the case of positions where there are rotating snap points since setPositionSmooth will ignore them. However, I don't think there's an easy way to solve it.
-    local pieceRotation = foldHooks('figureYaw', getPositionYawRotation(aiHighestScorePos, 180), lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
+    local pieceRotation = foldHooks('figureYaw', getPositionYawRotation(position, 180), xIndex, zIndex, position)
     --on a bridge the figure goes on top of it, in the middle of the tile (Bridges, Castles & Bazaars)
     local dropY = 1.5
-    local bridgeHeight = anyHook('figureStandHeight', lastPlacedTileX, lastPlacedTileZ, aiHighestScorePos)
+    local bridgeHeight = anyHook('figureStandHeight', xIndex, zIndex, position)
     if bridgeHeight ~= nil then
         x, z = 0, 0
         dropY = bridgeHeight + 0.3
     end
-    if table.contains(MEEPLE_TYPES, aiChosenFigure.getVar('figureName')) and nameOfFeature == 'Field' then
+    --a tower piece goes on top of the tower already there (The Tower)
+    --(a piece just taken off the stack may not have its script variables yet: aiPlacingTower)
+    local isTower = aiPlacingTower or aiChosenFigure.getVar('figureName') == 'Tower'
+    aiPlacingTower = false
+    if isTower then
+        local top = AITowerTop(xIndex, zIndex, position)
+        if top ~= nil then dropY = top + 0.4 end
+    end
+    local prior = aiPlacingPrior
+    aiPlacingPrior = false
+    if prior then
+        --a claustral prior lies on its side (monastery mini expansions)
+        aiChosenFigure.setRotation({0, pieceRotation, 90})
+    elseif table.contains(MEEPLE_TYPES, aiChosenFigure.getVar('figureName')) and nameOfFeature == 'Field' then
         --lay the Follower down
         if AI_ANIMATIONS_ENABLED then
             aiChosenFigure.setRotationSmooth({90, pieceRotation, 0})
@@ -2939,12 +3193,13 @@ function AIMoveFigureToLocation()
         end
     end
     aiChosenFigure.interactable = false
+    local lockParams = {figure=aiChosenFigure, action=action, xIndex=xIndex, zIndex=zIndex, position=position, nameOfFeature=nameOfFeature, isTower=isTower}
     if AI_ANIMATIONS_ENABLED then
-        aiChosenFigure.setPositionSmooth({(x * TILE_SPACING) + (lastPlacedTileX * TILE_SPACING) - MIDDLE_OFFSET.x, dropY, (z * TILE_SPACING) + (lastPlacedTileZ * TILE_SPACING) - MIDDLE_OFFSET.z})
-        Timer.create({identifier=aiChosenFigure.getGUID() .. os.clock(), function_name='AILockFigure', function_owner=nil, parameters={figure=aiChosenFigure}, delay=2.0})
+        aiChosenFigure.setPositionSmooth({(x * TILE_SPACING) + (xIndex * TILE_SPACING) - MIDDLE_OFFSET.x, dropY, (z * TILE_SPACING) + (zIndex * TILE_SPACING) - MIDDLE_OFFSET.z})
+        Timer.create({identifier=aiChosenFigure.getGUID() .. os.clock(), function_name='AILockFigure', function_owner=nil, parameters=lockParams, delay=2.0})
     else
-        aiChosenFigure.setPosition({(x * TILE_SPACING) + (lastPlacedTileX * TILE_SPACING) - MIDDLE_OFFSET.x, dropY, (z * TILE_SPACING) + (lastPlacedTileZ * TILE_SPACING) - MIDDLE_OFFSET.z})
-        Timer.create({identifier=aiChosenFigure.getGUID() .. os.clock(), function_name='AILockFigure', function_owner=nil, parameters={figure=aiChosenFigure}, delay=0.5})
+        aiChosenFigure.setPosition({(x * TILE_SPACING) + (xIndex * TILE_SPACING) - MIDDLE_OFFSET.x, dropY, (z * TILE_SPACING) + (zIndex * TILE_SPACING) - MIDDLE_OFFSET.z})
+        Timer.create({identifier=aiChosenFigure.getGUID() .. os.clock(), function_name='AILockFigure', function_owner=nil, parameters=lockParams, delay=0.5})
     end
 end
 
@@ -2953,6 +3208,17 @@ function AILockFigure(params)
     figure.interactable = true
     if AUTOLOCK then
         figure.setLock(true)
+    end
+    if params.action ~= nil then
+        return nextState(params.action)
+    end
+    if params.isTower then
+        towerFigurePlacement(figure, params.xIndex, params.zIndex, params.position)
+        return nextState('placed tower')
+    end
+    if params.nameOfFeature ~= nil and string.sub(params.nameOfFeature, 1, 6) == 'Flier-' then
+        flierCheckPlacement(figure, params.xIndex, params.zIndex, params.nameOfFeature)
+        return nextState('placed flier')
     end
     if figure.getVar('figureName') == 'Shepherd' then
         HaSSetShepard(figure.getGUID())
@@ -2983,7 +3249,9 @@ function AIChooseShepherdAction()
     local currentSheepScore = 0
     local currentPlayerHasShepherd = false
     --calculate how much the current field is worth. This will be used to calculate how much is at stake to be lost if a wolf is drawn
-    for _, token in ipairs(activeNeutralFigures[featureNum].sheepTokens) do
+    --(no tokens found on the shepherd's field: nothing at stake)
+    local flockTokens = activeNeutralFigures[featureNum] ~= nil and activeNeutralFigures[featureNum].sheepTokens or {}
+    for _, token in ipairs(flockTokens) do
         if token.getVar('tokenName') == 'Sheep' then
             currentSheepScore = currentSheepScore + token.getVar('count')
         -- elseif token.getVar('tokenName') == 'Wolf' then
@@ -3027,6 +3295,1338 @@ function AIChooseShepherdAction()
 end
 
 --------------------------------------------------------------------------------
+--Decisions outside the tile placement (expansions)
+--The board is valued as for a tile placement: AIPrepareEvaluation computes the baseline, then a decision is
+--tried by changing joinedActiveFigures (a figure lifted, added or moved) and asking for the value.
+--------------------------------------------------------------------------------
+
+--decides for the acting player: a mini-turn (the plague, the gold) may ask another player than the current one,
+--and the evaluation values the board for activePlayers[currentPlayer]. The choice of the tile placement
+--(the figure still to be placed) survives the evaluation.
+--If the evaluation fails, the error is shown and nothing is returned: the caller falls back to a simple choice.
+AIDecide = function(fn)
+    local saved = {currentPlayer, highestScore, highestScoreX, highestScoreZ, highestScoreRot, aiHighestScorePos, aiHighestScoreFigureName, numIdenticalScore}
+    currentPlayer = actingPlayerIndex()
+    local results = {pcall(fn)}
+    currentPlayer, highestScore, highestScoreX, highestScoreZ, highestScoreRot, aiHighestScorePos, aiHighestScoreFigureName, numIdenticalScore =
+        saved[1], saved[2], saved[3], saved[4], saved[5], saved[6], saved[7], saved[8]
+    if not results[1] then
+        printToAll('AI: ' .. tostring(results[2]), ERROR_COLOR)
+        return nil
+    end
+    return results[2], results[3]
+end
+
+--values the board for the current player; returns value(): the benefit of the board as joinedActiveFigures
+--(and aiGoldBars) describe it now, compared with the board when prepared
+--(the Hard AI needs its tile odds, which are built at its first turn: until then it values like the Easy AI)
+AIPrepareEvaluation = function()
+    numRemainingMoves = math.floor(tileSupplyCount() / #activePlayers)
+    local easy = getPlayerOwner(activePlayers[currentPlayer]) == "AIEasy" or tileConnectionOdds == nil
+    if easy then
+        AICalculateBaselineScoresEasy()
+    else
+        AICalculateBaselineScores()
+    end
+    return function()
+        if easy then
+            AICalculateActiveScoresEasy()
+        else
+            AICalculateFeatureJoinPercentages()
+            AICalculateActiveScores()
+        end
+        local benefit = AICalculateCurrentPlayerScoreBenefit()
+        if type(benefit) ~= 'number' then
+            error('AI evaluation: the benefit is a ' .. type(benefit) .. (easy and ' (Easy)' or ' (Hard)'))
+        end
+        return benefit
+    end
+end
+
+--adds a figure of the current player to featureNum in joinedActiveFigures; returns a function that takes it away again
+AIAddFigureEntry = function(featureNum, figureName, tile_guid)
+    local created = joinedActiveFigures[featureNum] == nil
+    if created then joinedActiveFigures[featureNum] = {followers = {}, specialFigures = {}} end
+    local list = joinedActiveFigures[featureNum].followers
+    if not table.contains(FOLLOWER_TYPES, figureName) then list = joinedActiveFigures[featureNum].specialFigures end
+    table.insert(list, {figureName = figureName, owner = activePlayers[currentPlayer], tile_guid = tile_guid})
+    return function()
+        table.remove(list)
+        if created then joinedActiveFigures[featureNum] = nil end
+    end
+end
+
+--the feature a figure on the board stands on, and its tile
+AIFigureFeature = function(obj)
+    local x, z, xPosition, zPosition = getFigureTileLocation(obj)
+    if not tileGridOccupied(x, z) then return nil end
+    return getFeatureNumAt(x, z, findClosestPosition(x, z, xPosition, zPosition)), x, z
+end
+
+--takes a figure on the board out of joinedActiveFigures, with the builder and pig of its owner if no other follower
+--of the owner is left there; returns a function that puts them back
+AILiftFigure = function(obj)
+    local featureNum, x, z = AIFigureFeature(obj)
+    local figures = featureNum ~= nil and joinedActiveFigures[featureNum] or nil
+    if figures == nil then return function() end end
+    local owner = obj.getVar('owner')
+    local lifted = {}
+    local function lift(list, test)
+        for i = #list, 1, -1 do
+            if test(list[i]) then
+                table.insert(lifted, {list = list, entry = list[i]})
+                table.remove(list, i)
+                return true
+            end
+        end
+        return false
+    end
+    local isFollower = table.contains(FOLLOWER_TYPES, obj.getVar('figureName'))
+    local found = lift(isFollower and figures.followers or figures.specialFigures, function(entry)
+        return entry.figureName == obj.getVar('figureName') and entry.owner == owner and (entry.tile_guid == nil or entry.tile_guid == tileGrid[x][z].tile_guid)
+    end)
+    if isFollower and found then
+        local ownerLeft = false
+        for _, entry in ipairs(figures.followers) do
+            if entry.owner == owner then ownerLeft = true end
+        end
+        if not ownerLeft then
+            while lift(figures.specialFigures, function(entry) return entry.owner == owner and (entry.figureName == 'Builder' or entry.figureName == 'Pig') end) do end
+        end
+    end
+    return function()
+        for _, item in ipairs(lifted) do table.insert(item.list, item.entry) end
+    end
+end
+
+--a figure of the player that is not on the board (in the supply)
+--(not a prisoner held by another player's tower: collectUnavailableFigures)
+AIFindSupplyFigure = function(player, figureName)
+    local unavailable = {}
+    runHooks('collectUnavailableFigures', unavailable)
+    for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
+        if obj.getVar('figureName') == figureName and obj.getVar('owner') == player and not unavailable[obj.getGUID()] then
+            local x, z, _, _ = getFigureTileLocation(obj)
+            if not tileGridOccupied(x, z) then return obj end
+        end
+    end
+    return nil
+end
+
+--------------------------------------------------------------------------------
+--The Goldmines: a gold bar on a tile goes to the winners of the cities, roads and monasteries there
+--(for a monastery: on its tile or around it)
+--------------------------------------------------------------------------------
+
+AI_GOLD_BAR_VALUE = 2.0 --a bar is worth 1 to 4 points at the end of the game, depending on how many a player has
+
+--aiGoldBars["x-z"] = number of gold bars on the tile at x, z (counted when the board is valued)
+aiGoldBars = {}
+
+AICountGoldBars = function()
+    aiGoldBars = {}
+    if not controlPanelSettings['GoldminesGold'] then return end
+    for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
+        if obj.getVar('figureName') == GOLD_BAR_NAME then
+            local x, z, _, _ = getFigureTileLocation(obj)
+            if tileGridOccupied(x, z) then
+                local quantity = obj.getQuantity()
+                if quantity == -1 then quantity = 1 end
+                aiGoldBars[x .. "-" .. z] = (aiGoldBars[x .. "-" .. z] or 0) + quantity
+            end
+        end
+    end
+end
+
+--the gold bars that go with a city, road or monastery (featureNums: the features it is made of, as the board being valued sees them)
+AIGoldOnFeature = function(featureNums, nameOfFeature, featureLocation)
+    if next(aiGoldBars) == nil then return 0 end
+    local count = 0
+    for coord, bars in pairs(aiGoldBars) do
+        local c = string.split(coord, "-")
+        local x, z = tonumber(c[1]), tonumber(c[2])
+        if table.contains(CLOISTER_FEATURES, nameOfFeature) then
+            if featureLocation ~= nil and math.abs(x - featureLocation.x) <= 1 and math.abs(z - featureLocation.z) <= 1 then
+                count = count + bars
+            end
+        elseif tileGridOccupied(x, z) then
+            for _, featureNum in pairs(tileGrid[x][z].featureMap) do
+                if tempJoinedFeature ~= nil and tempJoinedFeature[featureNum] ~= nil then featureNum = tempJoinedFeature[featureNum] end
+                if table.contains(featureNums, featureNum) then
+                    count = count + bars
+                    break
+                end
+            end
+        end
+    end
+    return count
+end
+
+--a tile with a gold mine gets a gold bar when it is placed
+AITileHasGold = function(tile)
+    if not controlPanelSettings['GoldminesGold'] then return false end
+    local specialFeatures = getTileDataForTile(tile).specialFeatures
+    if specialFeatures ~= nil then
+        for _, specialFeature in ipairs(specialFeatures) do
+            if specialFeature[1] == 'Gold' then return true end
+        end
+    end
+    return false
+end
+
+--the second gold bar of a gold mine goes on the neighbouring tile where it is worth the most to the AI
+AIChooseGoldPlacement = function()
+    local player = actingPlayer()
+    local best = AIDecide(function()
+        local value = AIPrepareEvaluation()
+        local bestIndex, bestValue = nil, nil
+        for i, offset in ipairs(DIAGONAL_DELTA) do
+            local key = (lastPlacedTileX + offset.x) .. "-" .. (lastPlacedTileZ + offset.z)
+            if tileGridOccupied(lastPlacedTileX + offset.x, lastPlacedTileZ + offset.z) then
+                local before = aiGoldBars[key]
+                aiGoldBars[key] = (before or 0) + 1
+                local v = value()
+                aiGoldBars[key] = before
+                if bestValue == nil or v > bestValue then bestIndex, bestValue = i, v end
+            end
+        end
+        return bestIndex
+    end)
+    if best == nil then
+        for i, offset in ipairs(DIAGONAL_DELTA) do
+            if best == nil and tileGridOccupied(lastPlacedTileX + offset.x, lastPlacedTileZ + offset.z) then best = i end
+        end
+    end
+    if best == nil then return nextState('next') end
+    Wait.time(function() _G['goldPlaceGoldButton' .. best](nil, player) end, 0.5)
+end
+
+--------------------------------------------------------------------------------
+--Wheel of Fortune (plague), Phantoms and the Flier
+--------------------------------------------------------------------------------
+
+--the plague: the acting AI player returns the follower it misses least
+AIChoosePlagueVictim = function(followers)
+    return AIDecide(function()
+        local value = AIPrepareEvaluation()
+        local best, bestValue = nil, nil
+        for _, follower in ipairs(followers) do
+            local putBack = AILiftFigure(follower)
+            local v = value()
+            putBack()
+            if bestValue == nil or v > bestValue then best, bestValue = follower, v end
+        end
+        return best
+    end)
+end
+
+--the tiles a flier on the flier feature nameOfFeature of the tile at (x, z) may land on: 1, 2 or 3 tiles away (the die)
+AIFlierTargets = function(nameOfFeature, x, z, tileRotation)
+    local direction = 1
+    if string.sub(nameOfFeature, 7, 7) == 'W' then direction = 8 end
+    direction = (direction + (tileRotation - TILE_STANDARD_ROTATION) * 2 - 1) % 8 + 1
+    local targets = {}
+    for distance = 1, 3 do
+        table.insert(targets, {x = x + DIAGONAL_DELTA[direction].x * distance, z = z + DIAGONAL_DELTA[direction].z * distance})
+    end
+    return targets
+end
+
+--the features a flier may land on at (x, z): unfinished cities, roads and monasteries (as the board being valued sees them)
+AIFlierLandingFeatures = function(x, z)
+    local result = {}
+    if not tileGridOccupied(x, z) or PnDIsDragonOnTile(x, z) then return result end
+    for _, featureNum in pairs(tileGrid[x][z].featureMap) do
+        if tempJoinedFeature ~= nil and tempJoinedFeature[featureNum] ~= nil then featureNum = tempJoinedFeature[featureNum] end
+        local feature = (tempFeatureList ~= nil and tempFeatureList[featureNum]) or featureList[featureNum]
+        if feature ~= nil and feature.numOpenings > 0 and not table.contains(result, featureNum) and
+            (feature.nameOfFeature == 'City' or feature.nameOfFeature == 'Road' or table.contains(CLOISTER_FEATURES, feature.nameOfFeature)) then
+            table.insert(result, featureNum)
+        end
+    end
+    return result
+end
+
+--Hard AI, while a tile placement is valued: the benefit for the current player of the tile with figureName (of the
+--current player) added to featureNum
+AIFigureBenefitHard = function(featureNum, figureName, tile_guid, xIndex, zIndex, tileRotation)
+    local savedJoinPercentages = table.shallow_copy(featureJoinPercentages)
+    local savedBlockPercentages = table.shallow_copy(featureBlockPercentages)
+    local featureKey = "" .. featureNum
+    if featureJoinPercentages[featureKey] == nil then
+        local feature = tempFeatureList[featureNum]
+        if feature == nil then feature = featureList[featureNum] end
+        featureJoinPercentages[featureKey] = {percentage = 1, openings = {}}
+        AICalculateFeatureJoinPercentage({}, {featureNum}, featureKey, table.shallow_copy(feature.openingCoords), featureJoinPercentages, 1, featureBlockPercentages)
+    end
+    local takeAway = AIAddFigureEntry(featureNum, figureName, tile_guid)
+    AICalculateActiveScores(xIndex, zIndex, tileRotation, featureNum)
+    local benefit = AICalculateCurrentPlayerScoreBenefit()
+    takeAway()
+    featureJoinPercentages = savedJoinPercentages
+    featureBlockPercentages = savedBlockPercentages
+    return benefit
+end
+
+--the phantom: placed on the feature of the tile placed this turn where it is worth the most, or not at all
+AIChoosePhantomPlacement = function()
+    local player = activePlayers[currentPlayer]
+    local phantom = AIFindSupplyFigure(player, 'Phantom')
+    if phantom == nil or anyHook('figurePlacementForbidden') then return nextState('skip figure') end
+    local x, z = lastPlacedTileX, lastPlacedTileZ
+    local tile_guid = tileGrid[x][z].tile_guid
+    local bestPosition, bestValue = AIDecide(function()
+        local value = AIPrepareEvaluation()
+        local bestPosition, bestValue = nil, nil
+        local visited = {}
+        for position, featureNum in pairs(tileGrid[x][z].featureMap) do
+            if not visited[featureNum] then
+                visited[featureNum] = true
+                local nameOfFeature = featureList[featureNum].nameOfFeature
+                local v = nil
+                if string.sub(nameOfFeature, 1, 6) == 'Flier-' then
+                    if flierIsAvailable() then
+                        --the expected value over the die roll; with nowhere to land the phantom comes back
+                        local total = 0
+                        for _, target in ipairs(AIFlierTargets(nameOfFeature, x, z, tileGrid[x][z].rotation)) do
+                            local best = 0
+                            for _, landingFeatureNum in ipairs(AIFlierLandingFeatures(target.x, target.z)) do
+                                local takeAway = AIAddFigureEntry(landingFeatureNum, 'Phantom', tileGrid[target.x][target.z].tile_guid)
+                                best = math.max(best, value())
+                                takeAway()
+                            end
+                            total = total + best
+                        end
+                        v = total / 3
+                    end
+                elseif isValidFigureLocation(phantom, x, z, position, featureNum, false) then
+                    local takeAway = AIAddFigureEntry(featureNum, 'Phantom', tile_guid)
+                    v = value()
+                    takeAway()
+                end
+                if v ~= nil and (bestValue == nil or v > bestValue) then bestPosition, bestValue = position, v end
+            end
+        end
+        return bestPosition, bestValue
+    end)
+    if bestPosition == nil or bestValue < FOLLOWER_SCORE_THRESHOLD then
+        gameNotification({"MESSAGE_AI_SKIPPING_FIGURE"}, NEUTRAL_COLOR, player)
+        return nextState('skip figure')
+    end
+    aiChosenFigure_GUID = phantom.getGUID()
+    return AIMoveFigureToLocation(x, z, bestPosition)
+end
+
+--the flier landed: it joins the feature of the tile where it is worth the most (it has to join one)
+AIChooseFlierLanding = function()
+    local flier_guid, x, z = flierLanding()
+    local figure = getObjectFromGUID(flier_guid)
+    local tile_guid = tileGrid[x][z].tile_guid
+    local bestPosition = AIDecide(function()
+        local value = AIPrepareEvaluation()
+        local bestPosition, bestValue = nil, nil
+        local visited = {}
+        for position, featureNum in pairs(tileGrid[x][z].featureMap) do
+            if not visited[featureNum] and flierisValidLocation(figure, featureNum, false) then
+                visited[featureNum] = true
+                local takeAway = AIAddFigureEntry(featureNum, figure.getVar('figureName'), tile_guid)
+                local v = value()
+                takeAway()
+                if bestValue == nil or v > bestValue then bestPosition, bestValue = position, v end
+            end
+        end
+        return bestPosition
+    end)
+    if bestPosition == nil then
+        for position, featureNum in pairs(tileGrid[x][z].featureMap) do
+            if bestPosition == nil and flierisValidLocation(figure, featureNum, false) then bestPosition = position end
+        end
+    end
+    if bestPosition == nil then return end
+    aiChosenFigure_GUID = flier_guid
+    return AIMoveFigureToLocation(x, z, bestPosition, 'placed flier')
+end
+
+--------------------------------------------------------------------------------
+--The City of Carcassonne (Count, King & Robber) and the dragon (The Princess & the Dragon)
+--------------------------------------------------------------------------------
+
+AI_COC_STAY_VALUE = 1.0 --a follower in a quarter keeps the chance to move to a completed feature later: moving out must gain more
+AI_COC_ENTER_THRESHOLD = 1.5 --what a follower in a quarter must be expected to gain to put one in
+--what a follower waiting in a quarter is worth even without a feature to take over yet (one may come later; a
+--follower in the market joins a field at the end of the game)
+local AI_COC_QUARTER_BASE = {Castle = 1.2, Blacksmith = 0.8, Cathedral = 0.5, Market = 0.5}
+AI_COC_MARKET_LATE_VALUE = 1.5 --the market's worth late in the game (fields score at the end)
+AI_COC_CROWDED_QUARTER = 0.7 --less for each follower of the player already waiting in that quarter
+AI_COC_ENTER_CHANCE = 0.4 --the chance that a feature a follower in a quarter could take over is completed while the follower waits
+AI_DRAGON_RISK = 2.0 --a figure placed next to the awake dragon may be eaten (less further away, nothing beyond its 6 moves)
+
+--the quarter of the city from which a follower may move to a feature of this kind
+local AI_COC_QUARTERS = {City = 'Castle', Road = 'Blacksmith', Cloister = 'Cathedral', Abbey = 'Cathedral', Shrine = 'Cathedral', Field = 'Market'}
+
+--where the dragon stands, noted when the board is valued (nil if it sleeps or is not in play)
+aiDragonX, aiDragonZ = nil, nil
+
+AINoteDragon = function()
+    aiDragonX, aiDragonZ = nil, nil
+    if PnDDragonIsAwake() then
+        aiDragonX, aiDragonZ = PnDDragonMoves()
+    end
+end
+
+--what placing a figure on the tile at (x, z) risks: nothing may go on a volcano (the dragon lands there), and the
+--awake dragon may come and eat it
+AIFigureRiskOnTile = function(tile, x, z)
+    local risk = 0
+    if not controlPanelSettings['PnDDragon'] then return risk end
+    local specialFeatures = getTileDataForTile(tile).specialFeatures
+    if specialFeatures ~= nil then
+        for _, specialFeature in ipairs(specialFeatures) do
+            if specialFeature[1] == 'Volcano' then return 1000 end
+        end
+    end
+    if aiDragonX == nil then return risk end
+    local distance = math.abs(x - aiDragonX) + math.abs(z - aiDragonZ)
+    if distance > 6 then return risk end
+    return risk + AI_DRAGON_RISK * (7 - distance) / 6
+end
+
+--a tile and position where featureNum lies (the tile placed last first)
+AIFeaturePosition = function(featureNum)
+    local function search(x, z)
+        if not tileGridOccupied(x, z) then return nil end
+        for position, f in pairs(tileGrid[x][z].featureMap) do
+            if f == featureNum then return position end
+        end
+        return nil
+    end
+    if lastPlacedTileX ~= nil then
+        local position = search(lastPlacedTileX, lastPlacedTileZ)
+        if position ~= nil then return lastPlacedTileX, lastPlacedTileZ, position end
+    end
+    for x, column in pairs(tileGrid) do
+        for z, _ in pairs(column) do
+            local position = search(x, z)
+            if position ~= nil then return x, z, position end
+        end
+    end
+    return nil
+end
+
+--the weight of a follower in the majority of a feature
+local function AIFollowerWeight(figureName)
+    if figureName == 'Big Follower' then return 2 end
+    return 1
+end
+
+--a follower of the acting AI player may leave a quarter of the city (figures: [guid] = quarter): it moves to the
+--feature where it gains the most, or stays if the gain is small (at the end of the game any gain counts)
+AIChooseMoveFromCarcassonne = function(figures)
+    local player = actingPlayer()
+    local gameover = not gameIsActive()
+    local best = AIDecide(function()
+        local value = AIPrepareEvaluation()
+        local best = nil
+        local bestValue = AI_COC_STAY_VALUE
+        if gameover then bestValue = 0 end
+        for guid, _ in pairs(figures or {}) do
+            local figure = getObjectFromGUID(guid)
+            if figure ~= nil then
+                for featureNum, feature in pairs(featureList) do
+                    if AI_COC_QUARTERS[feature.nameOfFeature] ~= nil and CoCIsValidMoveFromCity(figure, featureNum, false) then
+                        local x, z, position = AIFeaturePosition(featureNum)
+                        if x ~= nil then
+                            local putBack = AILiftFigure(figure)
+                            local takeAway = AIAddFigureEntry(featureNum, figure.getVar('figureName'), tileGrid[x][z].tile_guid)
+                            local v = value()
+                            takeAway()
+                            putBack()
+                            if v > bestValue then
+                                bestValue = v
+                                best = {guid = guid, x = x, z = z, position = position}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end)
+    if best == nil then
+        Wait.time(function() CoCSkipPlacingFigure(nil, player) end, 0.5)
+        return
+    end
+    Wait.time(function()
+        CoCFigureMovedFromCity(getObjectFromGUID(best.guid))
+        aiChosenFigure_GUID = best.guid
+        AIMoveFigureToLocation(best.x, best.z, best.position, 'placed figure')
+    end, 0.5)
+end
+
+--the features of a quarter's kind (Castle: cities, ...) that one more follower would tie or take over: what they are worth
+local function AIQuarterChances(player)
+    local chances = {}
+    for featureNum, figures in pairs(activeFigures) do
+        local feature = featureList[featureNum]
+        local quarter = feature ~= nil and AI_COC_QUARTERS[feature.nameOfFeature] or nil
+        if quarter ~= nil and quarter ~= 'Market' and feature.numOpenings > 0 then
+            local weights = {}
+            for _, follower in ipairs(figures.followers) do
+                local owner = follower.getVar('owner')
+                weights[owner] = (weights[owner] or 0) + AIFollowerWeight(follower.getVar('figureName'))
+            end
+            local mine = weights[player] or 0
+            local top = 0
+            for owner, weight in pairs(weights) do
+                if owner ~= player and weight > top then top = weight end
+            end
+            if top > 0 and top - mine <= 1 then
+                local worth = feature.numTiles
+                if feature.nameOfFeature == 'City' then worth = worth * 2 end
+                if quarter == 'Cathedral' then worth = 6 end
+                chances[quarter] = (chances[quarter] or 0) + worth
+            end
+        end
+    end
+    return chances
+end
+
+--the quarter featureNums of the city, by quarter name ('Castle', ...)
+local function AIQuarterFeatures()
+    local quarters = {}
+    for featureNum, feature in pairs(featureList) do
+        if string.sub(feature.nameOfFeature, 1, 8) == 'Quarter-' then
+            quarters[string.sub(feature.nameOfFeature, 9)] = featureNum
+        end
+    end
+    return quarters
+end
+
+--only the others scored: the AI may put a follower from its supply into a quarter of the city, where it waits for a
+--feature of that kind to be completed. It does when enough features could be taken over and it can spare the follower
+AIChooseMoveToCarcassonne = function()
+    local player = activePlayers[currentPlayer]
+    local follower = AIFindSupplyFigure(player, 'Follower')
+    getActiveFigures()
+    numRemainingMoves = math.floor(tileSupplyCount() / #activePlayers)
+    --a follower to spare (more of them early in the game, when there is more to do with them)
+    local spare = numRemainingMoves > 15 and 3 or 2
+    if follower == nil or baselineFollowerCounts[player] < spare or numRemainingMoves < 2 then
+        return nextState('skip figure')
+    end
+    local count = CoCCount()
+    local countFeature = nil
+    if count ~= nil then countFeature = AIFigureFeature(count) end
+    local quarters = AIQuarterFeatures()
+    local chances = AIQuarterChances(player)
+    local bestQuarter, bestValue = nil, nil
+    for quarter, featureNum in pairs(quarters) do
+        if featureNum ~= countFeature and AI_COC_QUARTER_BASE[quarter] ~= nil and not (quarter == 'Market' and controlPanelSettings['BaseDisableFields']) then
+            local v = AI_COC_QUARTER_BASE[quarter] + (chances[quarter] or 0) * AI_COC_ENTER_CHANCE
+            if quarter == 'Market' and numRemainingMoves <= 8 then v = v + AI_COC_MARKET_LATE_VALUE end
+            if activeFigures[featureNum] ~= nil then
+                for _, waiting in ipairs(activeFigures[featureNum].followers) do
+                    if waiting.getVar('owner') == player then v = v - AI_COC_CROWDED_QUARTER end
+                end
+            end
+            if bestValue == nil or v > bestValue then bestQuarter, bestValue = quarter, v end
+        end
+    end
+    if bestQuarter == nil or bestValue < AI_COC_ENTER_THRESHOLD then
+        return nextState('skip figure')
+    end
+    local x, z, position = AIFeaturePosition(quarters[bestQuarter])
+    if x == nil then return nextState('skip figure') end
+    aiChosenFigure_GUID = follower.getGUID()
+    return AIMoveFigureToLocation(x, z, position, 'placed figure')
+end
+
+--the count may move: the AI puts it on the quarter with the most followers of the other players
+--(they can't leave a quarter with the count), unless it already stands on the best one
+AIChooseCountMove = function()
+    local player = activePlayers[currentPlayer]
+    local count = CoCCount()
+    if count == nil then return nextState('skip figure') end
+    getActiveFigures()
+    local countFeature = AIFigureFeature(count)
+    local best, bestValue, countValue = nil, nil, nil
+    for _, featureNum in pairs(AIQuarterFeatures()) do
+        local v = 0
+        if activeFigures[featureNum] ~= nil then
+            for _, follower in ipairs(activeFigures[featureNum].followers) do
+                if follower.getVar('owner') == player then v = v - 1 else v = v + 1 end
+            end
+        end
+        if featureNum == countFeature then countValue = v end
+        if bestValue == nil or v > bestValue then best, bestValue = featureNum, v end
+    end
+    if best == nil or best == countFeature or (countValue ~= nil and countValue >= bestValue) then
+        return nextState('skip figure')
+    end
+    local x, z, position = AIFeaturePosition(best)
+    if x == nil then return nextState('skip figure') end
+    aiChosenFigure_GUID = count.getGUID()
+    return AIMoveFigureToLocation(x, z, position, 'placed figure')
+end
+
+--the value for the current player of the dragon eating the figures on the tile at (x, z) (objs: the objects in play)
+--(not the followers in the City of Carcassonne or on a crown of the wheel, nor those in a castle, nor barns)
+AIDragonTileValue = function(value, objs, x, z)
+    local putBacks = {}
+    --a figure eaten is also out of its owner's supply (the points alone may not show it, e.g. with a player far behind)
+    local supplyValue = 0
+    for _, obj in ipairs(objs) do
+        local figureName = obj.getVar('figureName')
+        if figureName ~= 'Barn' and (table.contains(FOLLOWER_TYPES, figureName) or table.contains(SPECIAL_FIGURE_TYPES, figureName)) and not anyHook('isOffBoardFigure', obj) then
+            local figureX, figureZ, _, _ = getFigureTileLocation(obj)
+            if figureX == x and figureZ == z then
+                local featureNum = AIFigureFeature(obj)
+                local feature = featureNum ~= nil and featureList[featureNum] or nil
+                if feature ~= nil and string.sub(feature.nameOfFeature, 1, 8) ~= 'Quarter-' and feature.nameOfFeature ~= 'Carcassonne' and string.sub(feature.nameOfFeature, 1, 6) ~= 'Crown-' then
+                    table.insert(putBacks, AILiftFigure(obj))
+                    if obj.getVar('owner') == activePlayers[currentPlayer] then
+                        supplyValue = supplyValue - AI_DRAGON_EAT_OWN
+                    elseif table.contains(FOLLOWER_TYPES, figureName) then
+                        supplyValue = supplyValue + AI_DRAGON_EAT_ENEMY
+                    end
+                end
+            end
+        end
+    end
+    if #putBacks == 0 then return 0 end
+    local v = value()
+    for i = #putBacks, 1, -1 do putBacks[i]() end
+    return v + supplyValue
+end
+
+--the acting AI player moves the dragon one tile. The flight goes on with the next players: the AI looks a few moves
+--ahead, expecting itself to take the best tiles for it and the others the worst ones for it
+AIChooseDragonMove = function()
+    local direction = AIDecide(function()
+        local value = AIPrepareEvaluation()
+        local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
+        local remaining, illegalTiles = PnDDragonFlight()
+        local cache = {}
+        local visited = {}
+        local function tileValue(x, z)
+            local key = x .. "-" .. z
+            if cache[key] == nil then cache[key] = AIDragonTileValue(value, objs, x, z) end
+            return cache[key]
+        end
+        local function blocked(x, z)
+            if visited[x .. "-" .. z] then return true end
+            for _, tile in ipairs(illegalTiles) do
+                if tile[1] == x and tile[2] == z then return true end
+            end
+            return false
+        end
+        --the value of the rest of the flight from (x, z); mover: how many players after the AI moves next
+        local function search(x, z, depth, mover)
+            if depth <= 0 then return 0 end
+            local mine = mover % #activePlayers == 0
+            local best = nil
+            for i = 1, 4 do
+                local nx, nz = x + SIDE_DELTA[i].x, z + SIDE_DELTA[i].z
+                if tileGridOccupied(nx, nz) and not blocked(nx, nz) then
+                    visited[nx .. "-" .. nz] = true
+                    local v = tileValue(nx, nz) + search(nx, nz, depth - 1, mover + 1)
+                    visited[nx .. "-" .. nz] = nil
+                    if best == nil or (mine and v > best) or (not mine and v < best) then best = v end
+                end
+            end
+            return best or 0
+        end
+        local _, _, moves = PnDDragonMoves()
+        local bestDirection, bestValue = nil, nil
+        for _, move in ipairs(moves) do
+            visited[move.x .. "-" .. move.z] = true
+            local v = tileValue(move.x, move.z) + search(move.x, move.z, math.min(remaining - 1, 3), 1)
+            visited[move.x .. "-" .. move.z] = nil
+            if bestValue == nil or v > bestValue then bestDirection, bestValue = move.direction, v end
+        end
+        return bestDirection
+    end)
+    if direction == nil then
+        local _, _, moves = PnDDragonMoves()
+        if #moves == 0 then return end
+        direction = moves[1].direction
+    end
+    Wait.time(function() PnDAIMoveDragon(direction) end, 0.5)
+end
+
+--------------------------------------------------------------------------------
+--The Tower, the abbey and the wagon (The Abbey & The Mayor)
+--------------------------------------------------------------------------------
+
+AI_TOWER_RISK = 2.5 --a figure in reach of a tower may be captured when another player adds a tower piece to it
+AI_TOWER_PRISONER_VALUE = 1.5 --a captured follower of another player stays out of their supply until it is exchanged or bought back (3 points)
+AI_TOWER_PIECE_COST = 0.3 --a tower piece used now is one less for later
+AI_TOWER_MIN_VALUE = 1.0 --what a capture must be worth to place a tower piece instead of a figure
+AI_ABBEY_KEEP_VALUE = 3.0 --the abbey is kept for a better hole unless it gains at least this much...
+AI_ABBEY_KEEP_PER_MOVE = 0.25 --...plus this much per move left (it is played once)
+AI_ABBEY_MAX_KEEP_VALUE = 10.0
+
+--the tower spots another player could capture from, noted when the board is valued: {x, z, height} (nil if none)
+aiTowerThreats = nil
+--the number of followers of the player on unfinished features, by tile ("x-z"), noted with the tower threats
+aiOwnOpenFollowerTiles = {}
+
+--true while the AI moves a tower piece to the board
+aiPlacingTower = false
+
+--the ransom of a prisoner is done once per turn
+local aiRansomed = false
+
+--the tower foundations on the board: {x, z, position, featureNum, height (tower pieces), capped (a follower on top)}
+AITowerSpots = function(objs)
+    local spots = {}
+    for x, column in pairs(tileGrid) do
+        for z, location in pairs(column) do
+            local tile = location.tile_guid ~= nil and getObjectFromGUID(location.tile_guid) or nil
+            local specialFeatures = tile ~= nil and getTileDataForTile(tile).specialFeatures or nil
+            if specialFeatures ~= nil then
+                for i, specialFeature in ipairs(specialFeatures) do
+                    if specialFeature[1] == 'Tower Foundation' then
+                        local position = tilePositionToFeatureMapPosition(i + 12, location.rotation)
+                        table.insert(spots, {x = x, z = z, position = position, featureNum = getFeatureNumAt(x, z, position), height = 0, capped = false})
+                    end
+                end
+            end
+        end
+    end
+    if #spots == 0 then return spots end
+    for _, obj in ipairs(objs) do
+        local figureName = obj.getVar('figureName')
+        if figureName == 'Tower' or table.contains(MEEPLE_TYPES, figureName) then
+            local x, z, xPosition, zPosition = getFigureTileLocation(obj)
+            for _, spot in ipairs(spots) do
+                if spot.x == x and spot.z == z and findClosestPosition(x, z, xPosition, zPosition) == spot.position then
+                    --tower pieces stacked into one object count each
+                    if figureName == 'Tower' then spot.height = spot.height + math.max(1, obj.getQuantity()) else spot.capped = true end
+                end
+            end
+        end
+    end
+    return spots
+end
+
+--notes the towers that threaten the figures of the current player (the other players have tower pieces left)
+AINoteTowers = function()
+    aiTowerThreats = nil
+    if not controlPanelSettings['TowerTowers'] then return end
+    local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
+    local threat = false
+    for _, obj in ipairs(objs) do
+        if obj.getVar('figureName') == 'Tower' and obj.getVar('owner') ~= activePlayers[currentPlayer] then
+            local x, z, _, _ = getFigureTileLocation(obj)
+            if not tileGridOccupied(x, z) then threat = true end
+        end
+    end
+    if not threat then return end
+    aiTowerThreats = {}
+    for _, spot in ipairs(AITowerSpots(objs)) do
+        if not spot.capped then table.insert(aiTowerThreats, spot) end
+    end
+    --the followers of the player on unfinished features, by tile (a new tower foundation next to them threatens them)
+    aiOwnOpenFollowerTiles = {}
+    for featureNum, figures in pairs(activeFigures) do
+        local feature = featureList[featureNum]
+        if feature ~= nil and (feature.numOpenings > 0 or feature.nameOfFeature == 'Field') then
+            for _, follower in ipairs(figures.followers) do
+                if follower.getVar('owner') == activePlayers[currentPlayer] then
+                    local x, z, _, _ = getFigureTileLocation(follower)
+                    aiOwnOpenFollowerTiles[x .. "-" .. z] = (aiOwnOpenFollowerTiles[x .. "-" .. z] or 0) + 1
+                end
+            end
+        end
+    end
+end
+
+--what the towers risk when the tile is placed at (x, z), with the other players' tower pieces left:
+--  figureRisk: a follower placed on the tile, on a feature that stays unfinished, may be captured by one more tower
+--  piece (on the tower spots in reach, or on the tile's own foundation)
+--  placementRisk: a foundation on the tile threatens the player's followers on the tiles next to it
+AITowerRiskOnTile = function(tile, x, z)
+    if aiTowerThreats == nil then return 0, 0 end
+    local nerf = controlPanelSettings['TowersNerfTower'] and 1 or 0
+    local specialFeatures = getTileDataForTile(tile).specialFeatures
+    if specialFeatures ~= nil then
+        for _, specialFeature in ipairs(specialFeatures) do
+            if specialFeature[1] == 'Tower Foundation' then
+                local placementRisk = 0
+                if nerf == 0 then
+                    for _, delta in ipairs(SIDE_DELTA) do
+                        placementRisk = placementRisk + AI_TOWER_RISK * (aiOwnOpenFollowerTiles[(x + delta.x) .. "-" .. (z + delta.z)] or 0)
+                    end
+                end
+                return AI_TOWER_RISK, placementRisk
+            end
+        end
+    end
+    for _, spot in ipairs(aiTowerThreats) do
+        local distance = nil
+        if spot.x == x then distance = math.abs(spot.z - z) elseif spot.z == z then distance = math.abs(spot.x - x) end
+        if distance ~= nil and distance <= spot.height + 1 - nerf then return AI_TOWER_RISK, 0 end
+    end
+    return 0, 0
+end
+
+--the top of the tower at position of the tile at (x, z), nil if there is no tower piece yet
+AITowerTop = function(x, z, position)
+    local top = nil
+    for _, obj in ipairs(getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()) do
+        if obj.getVar('figureName') == 'Tower' then
+            local figureX, figureZ, xPosition, zPosition = getFigureTileLocation(obj)
+            if figureX == x and figureZ == z and findClosestPosition(x, z, xPosition, zPosition) == position then
+                local bounds = obj.getBounds()
+                local objTop = bounds.center.y + bounds.size.y / 2
+                if top == nil or objTop > top then top = objTop end
+            end
+        end
+    end
+    return top
+end
+
+--true if a tower may take this follower: it stands on a tile, not on a tower, in a quarter of the city or on a crown
+local function AITowerMayCapture(follower)
+    if anyHook('isOffBoardFigure', follower) then return false end
+    local featureNum = AIFigureFeature(follower)
+    local feature = featureNum ~= nil and featureList[featureNum] or nil
+    return feature ~= nil and feature.nameOfFeature ~= 'Tower Foundation' and feature.nameOfFeature ~= 'Carcassonne' and
+        string.sub(feature.nameOfFeature, 1, 8) ~= 'Quarter-' and string.sub(feature.nameOfFeature, 1, 6) ~= 'Crown-'
+end
+
+--the value for the current player of a tower capturing follower (value: from AIPrepareEvaluation)
+AITowerCaptureValue = function(value, follower)
+    local putBack = AILiftFigure(follower)
+    local v = value()
+    putBack()
+    if follower.getVar('owner') ~= activePlayers[currentPlayer] then v = v + AI_TOWER_PRISONER_VALUE end
+    return v
+end
+
+--instead of the figure chosen with the tile, the AI may: add a tower piece to a tower (anywhere on the board) to
+--capture a follower in its reach, take back its abbot (it scores its monastery or garden now), or move the fairy next
+--to one of its followers. It does what is worth the most, if that is worth more than the figure; returns true if so
+AIChooseFigureAlternative = function()
+    local player = activePlayers[currentPlayer]
+    local objs = getObjectFromGUID(PLAY_AREA_SCRIPTING_ZONE_GUID).getObjects()
+    getActiveFigures()
+
+    --The Tower: the top piece of the stack in the supply, and the tower spots with followers in reach
+    local tower = nil
+    local towerOptions = {}
+    if controlPanelSettings['TowerTowers'] then
+        for _, obj in ipairs(objs) do
+            if obj.getVar('figureName') == 'Tower' and obj.getVar('owner') == player then
+                local x, z, _, _ = getFigureTileLocation(obj)
+                if not tileGridOccupied(x, z) and (tower == nil or obj.getPosition().y > tower.getPosition().y) then tower = obj end
+            end
+        end
+    end
+    if tower ~= nil then
+        local nerf = controlPanelSettings['TowersNerfTower'] and 1 or 0
+        for _, spot in ipairs(AITowerSpots(objs)) do
+            if not spot.capped and spot.featureNum ~= nil and isValidFigureLocation(tower, spot.x, spot.z, spot.position, spot.featureNum, false) then
+                local reach = spot.height + 1 - nerf
+                local victims = {}
+                for _, obj in ipairs(objs) do
+                    if table.contains(FOLLOWER_TYPES, obj.getVar('figureName')) and AITowerMayCapture(obj) then
+                        local _, x, z = AIFigureFeature(obj)
+                        if (x == spot.x and math.abs(z - spot.z) <= reach) or (z == spot.z and math.abs(x - spot.x) <= reach) then
+                            table.insert(victims, obj)
+                        end
+                    end
+                end
+                if #victims > 0 then table.insert(towerOptions, {spot = spot, victims = victims}) end
+            end
+        end
+    end
+
+    --the abbot of the player on a monastery or garden: what it scores now (a prior: its row and column)
+    local abbot, abbotPoints, abbotOpen, abbotPrior = nil, 0, 0, false
+    for _, obj in ipairs(objs) do
+        if abbot == nil and obj.getVar('figureName') == 'Abbot' and obj.getVar('owner') == player then
+            local featureNum, x, z = AIFigureFeature(obj)
+            local feature = featureNum ~= nil and featureList[featureNum] or nil
+            if feature ~= nil and (feature.nameOfFeature == 'Garden' or table.contains(CLOISTER_FEATURES, feature.nameOfFeature)) then
+                abbot = obj
+                abbotPrior = anyHook('isPrior', obj, feature.nameOfFeature, x, z) and true or false
+                if abbotPrior then
+                    abbotPoints = monasteryPriorScore(x, z)
+                else
+                    local location = feature.featureLocation or {x = x, z = z}
+                    abbotPoints = 1
+                    for dx = -1, 1 do
+                        for dz = -1, 1 do
+                            if not (dx == 0 and dz == 0) and tileGridOccupied(location.x + dx, location.z + dz) then abbotPoints = abbotPoints + 1 end
+                        end
+                    end
+                    abbotOpen = 9 - abbotPoints
+                end
+            end
+        end
+    end
+
+    --The Princess & the Dragon: the fairy goes next to the follower of the player on the largest unfinished feature,
+    --unless it already stands with one of the player's followers
+    --The fairy is moved only when no figure is placed; except to guard a follower on a feature worth
+    --AI_FAIRY_GUARD_VALUE or more that the awake dragon can reach (then the fairy goes there instead of the figure)
+    local fairy, fairyTarget, fairyGuard = nil, nil, false
+    if controlPanelSettings['PnDFairy'] then
+        local eligible = nil
+        fairy, eligible = PnDFairyState()
+        local guarded = {}
+        for _, follower in ipairs(eligible or {}) do
+            if follower.getVar('owner') == player then guarded[follower.getGUID()] = true end
+        end
+        local dragonX, dragonZ = nil, nil
+        if PnDDragonIsAwake() then dragonX, dragonZ = PnDDragonMoves() end
+        if fairy ~= nil then
+            local bestTiles, bestGuard = -1, -1
+            for featureNum, figures in pairs(activeFigures) do
+                local feature = featureList[featureNum]
+                if feature ~= nil and (feature.numOpenings > 0 or feature.nameOfFeature == 'Field') then
+                    local worth = feature.numTiles
+                    if feature.nameOfFeature == 'City' then worth = worth * 2 end
+                    for _, follower in ipairs(figures.followers) do
+                        if follower.getVar('owner') == player and not anyHook('isOffBoardFigure', follower) then
+                            local _, x, z = AIFigureFeature(follower)
+                            local threatened = dragonX ~= nil and x ~= nil and math.abs(x - dragonX) + math.abs(z - dragonZ) <= AI_FAIRY_GUARD_DISTANCE
+                            if threatened and worth >= AI_FAIRY_GUARD_VALUE and worth > bestGuard and not guarded[follower.getGUID()] then
+                                fairyTarget, fairyGuard, bestGuard = follower, true, worth
+                            elseif not fairyGuard and next(guarded) == nil and feature.numTiles > bestTiles then
+                                fairyTarget, bestTiles = follower, feature.numTiles
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if #towerOptions == 0 and abbot == nil and fairyTarget == nil then return false end
+    local plannedPos, plannedName = aiHighestScorePos, aiHighestScoreFigureName
+    local tile_guid = tileGrid[lastPlacedTileX][lastPlacedTileZ].tile_guid
+    local choice = AIDecide(function()
+        local value = AIPrepareEvaluation()
+        --what the figure chosen with the tile is worth
+        local planned = 0
+        if plannedPos ~= nil and plannedName ~= nil then
+            local featureNum = getFeatureNumAt(lastPlacedTileX, lastPlacedTileZ, plannedPos)
+            if featureNum ~= nil then
+                local takeAway = AIAddFigureEntry(featureNum, plannedName, tile_guid)
+                planned = value()
+                takeAway()
+            end
+        end
+        local best, bestValue = nil, planned
+        for _, option in ipairs(towerOptions) do
+            for _, victim in ipairs(option.victims) do
+                local v = AITowerCaptureValue(value, victim) - AI_TOWER_PIECE_COST
+                if v >= AI_TOWER_MIN_VALUE and v > bestValue then best, bestValue = {kind = 'tower', spot = option.spot}, v end
+            end
+        end
+        if abbot ~= nil then
+            --taking the abbot back scores now what it would score later, but gives up what is still to come, and the
+            --abbot can be placed again
+            local growth
+            if abbotPrior then
+                growth = math.min(numRemainingMoves, 10) * AI_PRIOR_GROWTH_PER_MOVE
+            else
+                growth = abbotOpen * math.min(1, numRemainingMoves / AI_ABBOT_FILL_MOVES)
+            end
+            local putBack = AILiftFigure(abbot)
+            local v = value() + abbotPoints - growth
+            putBack()
+            if numRemainingMoves >= 3 then v = v + AI_ABBOT_REUSE_VALUE end
+            if v > AI_ABBOT_RETRIEVE_MIN and v > bestValue then best, bestValue = {kind = 'abbot'}, v end
+        end
+        if fairyTarget ~= nil and fairyGuard then
+            best, bestValue = {kind = 'fairy'}, math.huge
+        elseif fairyTarget ~= nil and plannedName == nil then
+            --1 point at the start of each of the player's turns, 3 when the follower scores
+            local v = AI_FAIRY_SCORE_CHANCE * 3 + math.min(numRemainingMoves, AI_FAIRY_TURNS)
+            if v > bestValue + AI_FAIRY_MARGIN then best, bestValue = {kind = 'fairy'}, v end
+        end
+        return best
+    end)
+    if choice == nil then return false end
+    if choice.kind == 'tower' then
+        aiPlacingTower = true
+        aiChosenFigure_GUID = tower.getGUID()
+        if tower.getQuantity() > 1 then
+            --the tower pieces are tokens stacked in one object: one piece is taken off the stack
+            local position = tower.getPosition()
+            tower.takeObject({position = {position.x, position.y + 2, position.z}, smooth = false, callback_function = function(piece)
+                aiChosenFigure_GUID = piece.getGUID()
+                AIMoveFigureToLocation(choice.spot.x, choice.spot.z, choice.spot.position)
+            end})
+        else
+            AIMoveFigureToLocation(choice.spot.x, choice.spot.z, choice.spot.position)
+        end
+    elseif choice.kind == 'abbot' then
+        Wait.time(function() retrieveAbbotButton(abbot, player) end, 0.5)
+    else
+        --the fairy goes on the follower's tile, between the follower and the middle of the tile
+        local _, x, z = AIFigureFeature(fairyTarget)
+        local followerPosition = fairyTarget.getPosition()
+        fairy.setLock(false)
+        fairy.highlightOff()
+        fairy.setPosition({(followerPosition.x + x * TILE_SPACING - MIDDLE_OFFSET.x) / 2, 1.5, (followerPosition.z + z * TILE_SPACING - MIDDLE_OFFSET.z) / 2})
+        Wait.time(function()
+            if AUTOLOCK then fairy.setLock(true) end
+            nextState('placed fairy')
+        end, 0.5)
+    end
+    return true
+end
+
+--the tower placed by the AI captures the follower worth the most to it, or none
+AIChooseTowerCapture = function()
+    local player = activePlayers[currentPlayer]
+    local followers = {}
+    for _, guid in ipairs(towerCapturableFollowers()) do
+        local obj = getObjectFromGUID(guid)
+        if obj ~= nil and AITowerMayCapture(obj) then table.insert(followers, obj) end
+    end
+    local best = AIDecide(function()
+        local value = AIPrepareEvaluation()
+        local best, bestValue = nil, 0
+        for _, follower in ipairs(followers) do
+            local v = AITowerCaptureValue(value, follower)
+            if v > bestValue then best, bestValue = follower, v end
+        end
+        return best
+    end)
+    if best == nil then
+        Wait.time(function() towerSkipCaptureButton(nil, player) end, 0.5)
+    else
+        Wait.time(function() towerCaptureFollowerButton(best, player) end, 0.5)
+    end
+end
+
+--the prisoner exchange: the AI takes back its big follower if it can, or any follower
+AIChooseReturnedPrisoner = function()
+    local player = activePlayers[currentPlayer]
+    local choice = nil
+    for _, prisoner in ipairs(towerExchangeChoices()) do
+        if choice == nil or prisoner.getVar('figureName') == 'Big Follower' then choice = prisoner end
+    end
+    if choice == nil then return end
+    Wait.time(function() returnFollowerButton(choice, player) end, 0.5)
+end
+
+--at the start of its turn the AI buys back a prisoner (3 points to the captor) when it runs out of followers
+AIRansomPrisoner = function()
+    if not controlPanelSettings['TowerTowers'] or aiRansomed then return end
+    local player = activePlayers[currentPlayer]
+    local prisoners = towerPrisonersOf(player)
+    if #prisoners == 0 then return end
+    getActiveFigures()
+    local supply = baselineFollowerCounts[player] + (baselineFigures[player]['Big Follower'] and 1 or 0)
+    local moves = math.floor(tileSupplyCount() / #activePlayers)
+    if not ((supply == 0 and moves >= 3) or (supply == 1 and moves >= 8 and #activePlayers > 2)) then return end
+    local choice = nil
+    for _, prisoner in ipairs(prisoners) do
+        if choice == nil or prisoner.getVar('figureName') == 'Big Follower' then choice = prisoner end
+    end
+    aiRansomed = true
+    towerRansomFollowerButton(choice, player)
+end
+
+--the abbey tile of player: not on the board, next to the player's figure pad
+AIFindAbbeyTile = function(player)
+    for _, obj in ipairs(getAllObjects()) do
+        if isTileObject(obj) and getTileDataForTile(obj).sides[1] == 'Abbey' then
+            local x, z, _, _ = getFigureTileLocation(obj)
+            if not (tileGridOccupied(x, z) and tileGrid[x][z].tile_guid == obj.getGUID()) then
+                --it belongs to the player whose figure pad is the nearest
+                local nearest, nearestDistance = nil, nil
+                for _, other in ipairs(activePlayers) do
+                    local pad = getObjectFromGUID(figurepad_GUIDs[other])
+                    if pad ~= nil then
+                        local dx = obj.getPosition().x - pad.getPosition().x
+                        local dz = obj.getPosition().z - pad.getPosition().z
+                        local distance = math.sqrt(dx * dx + dz * dz)
+                        if nearestDistance == nil or distance < nearestDistance then nearest, nearestDistance = other, distance end
+                    end
+                end
+                if nearest == player and nearestDistance < 12 then return obj end
+            end
+        end
+    end
+    return nil
+end
+
+--in a coroutine, before a tile is drawn: the AI plays its abbey in a hole (a free spot with tiles on all four sides)
+--if that gains enough (less is needed as the game goes on, and anything at its last move); returns true if it does
+AIChooseAbbeyPlacement = function()
+    if not controlPanelSettings['AnMAbbey'] or not isTileInPlay() then return false end
+    if (controlPanelSettings['StartingTileRiverII'] or controlPanelSettings['StartingTileRiver'] or controlPanelSettings['StartingTileRiverBB5']) and not riverIsFinishedRiver() then return false end
+    local player = activePlayers[currentPlayer]
+    local holes = {}
+    for x, column in pairs(tileGrid) do
+        for z, _ in pairs(column) do
+            for _, delta in ipairs(SIDE_DELTA) do
+                local hx, hz = x + delta.x, z + delta.z
+                if not tileGridOccupied(hx, hz) and holes[hx .. "-" .. hz] == nil and
+                    tileGridOccupied(hx + 1, hz) and tileGridOccupied(hx - 1, hz) and tileGridOccupied(hx, hz + 1) and tileGridOccupied(hx, hz - 1) then
+                    holes[hx .. "-" .. hz] = {x = hx, z = hz}
+                end
+            end
+        end
+    end
+    if next(holes) == nil then return false end
+    local abbey = AIFindAbbeyTile(player)
+    if abbey == nil then return false end
+
+    calculationStart = os.clock()
+    lastFrameTime = os.clock()
+    local CalculateLocationScoreFunction
+    if getPlayerOwner(player) == "AIEasy" then
+        CalculateLocationScoreFunction = AICalculateLocationScoreEasy
+        AICalculateBaselineScoresEasy()
+    else
+        CalculateLocationScoreFunction = AICalculateTileLocationScore
+        AICalculateBaselineScores()
+    end
+    AIMakeTileUnavailable(abbey)
+    for _, hole in pairs(holes) do
+        if isValidTileLocation(abbey, TILE_STANDARD_ROTATION, hole.x, hole.z, false) then
+            if os.clock() - lastFrameTime > FRAME_TIME then
+                lastFrameTime = lastFrameTime + FRAME_TIME
+                coroutine.yield(0)
+            end
+            CalculateLocationScoreFunction(abbey, TILE_STANDARD_ROTATION, hole.x, hole.z)
+        end
+    end
+    local keep = math.min(AI_ABBEY_MAX_KEEP_VALUE, AI_ABBEY_KEEP_VALUE + AI_ABBEY_KEEP_PER_MOVE * numRemainingMoves)
+    if numRemainingMoves <= 1 then keep = 0 end
+    if highestScoreX == nil or highestScore < keep then return false end
+    debugMessage(1, "abbey: " .. highestScore .. " at x:" .. highestScoreX .. " z:" .. highestScoreZ)
+    AIMoveTileToLocation(abbey, highestScoreX, highestScoreZ, highestScoreRot)
+    return true
+end
+
+--the scored wagon of the acting AI player moves on to the feature where it is worth the most, or stays in the supply
+AIChooseWagonMove = function()
+    local player = actingPlayer()
+    local wagon = AIFindSupplyFigure(player, 'Wagon')
+    local best = nil
+    if wagon ~= nil then
+        best = AIDecide(function()
+            local value = AIPrepareEvaluation()
+            local best, bestValue = nil, 0
+            for _, destination in ipairs(AnMWagonDestinations(wagon, player)) do
+                local takeAway = AIAddFigureEntry(destination.featureNum, 'Wagon', tileGrid[destination.x][destination.z].tile_guid)
+                local v = value()
+                takeAway()
+                if v > bestValue then best, bestValue = destination, v end
+            end
+            return best
+        end)
+    end
+    if best == nil then
+        Wait.time(function() AnMSkipWagonButton(nil, player) end, 0.5)
+        return
+    end
+    Wait.time(function()
+        AnMWagonMoved(player)
+        aiChosenFigure_GUID = wagon.getGUID()
+        AIMoveFigureToLocation(best.x, best.z, best.position, 'placed figure')
+    end, 0.5)
+end
+
+addHook('beginTurn', function() aiRansomed = false end)
+
+--------------------------------------------------------------------------------
+--Options of a tile placement besides a figure on a feature: the princess (The Princess & the Dragon) and a
+--claustral prior (monastery mini expansions); the abbot and the fairy instead of a figure
+--------------------------------------------------------------------------------
+
+AI_PRIOR_GROWTH_PER_MOVE = 0.3 --tiles a prior's row and column are expected to gain per move left (up to 10 moves)
+AI_ABBOT_FILL_MOVES = 6 --with fewer moves left, the free spots around the abbot's monastery or garden may stay empty
+AI_ABBOT_REUSE_VALUE = 1.5 --an abbot taken back can be placed again
+AI_ABBOT_RETRIEVE_MIN = 0.5 --what taking the abbot back must gain
+AI_FAIRY_SCORE_CHANCE = 0.6 --the chance that the follower with the fairy scores (3 points) before the fairy is moved away
+AI_FAIRY_TURNS = 2 --turns the fairy is expected to stay (1 point at the start of each)
+AI_FAIRY_MARGIN = 0.5 --what moving the fairy must gain over placing the figure
+
+--the prior option that was the best move when it was valued ({score, rot, pos, name}), see AIPlannedPrior
+aiPriorChoice = nil
+--true while the AI places a figure as a claustral prior (it lies on its side)
+aiPlacingPrior = false
+
+--the move being valued becomes the best one if score is higher (or equal, by chance)
+AIConsiderOption = function(score, xIndex, zIndex, tileRotation, position, figureName)
+    if score == highestScore then numIdenticalScore = numIdenticalScore + 1 end
+    if score > highestScore or (math.random(numIdenticalScore) == 1 and score == highestScore) then
+        if score > highestScore then numIdenticalScore = 1 end
+        highestScore = score
+        highestScoreX = xIndex
+        highestScoreZ = zIndex
+        highestScoreRot = tileRotation
+        aiHighestScorePos = position
+        aiHighestScoreFigureName = figureName
+        return true
+    end
+    return false
+end
+
+--while a tile placement is valued (the tile is on the board for now): the options besides a figure on a feature.
+--moveScore: the value of the tile alone; benefit(): the benefit for the current player of the board as
+--joinedActiveFigures describes it (the Easy or the Hard valuation)
+AIExtraPlacementOptions = function(newTileData, tileRotation, xIndex, zIndex, moveScore, figureRisk, towerRisk, benefit)
+    local specialFeatures = newTileData.specialFeatures
+    if specialFeatures == nil then return end
+    local player = activePlayers[currentPlayer]
+    for i, specialFeature in ipairs(specialFeatures) do
+        --the princess: a knight of another player leaves the city she joins (and no figure is placed)
+        if specialFeature[1] == 'Princess' and controlPanelSettings['PnDPrincess'] and specialFeature[2] ~= nil and specialFeature[2][1] ~= nil then
+            local position = tilePositionToFeatureMapPosition(specialFeature[2][1], tileRotation)
+            local featureNum = getFeatureNumAt(xIndex, zIndex, position)
+            if featureNum ~= nil and tempJoinedFeature[featureNum] ~= nil then featureNum = tempJoinedFeature[featureNum] end
+            local figures = featureNum ~= nil and joinedActiveFigures[featureNum] or nil
+            if figures ~= nil then
+                local plain = nil
+                for k = #figures.followers, 1, -1 do
+                    local entry = figures.followers[k]
+                    if entry.owner ~= player then
+                        if plain == nil then plain = benefit() end
+                        table.remove(figures.followers, k)
+                        local v = benefit()
+                        table.insert(figures.followers, k, entry)
+                        AIConsiderOption(moveScore + v - plain, xIndex, zIndex, tileRotation, position, 'Princess')
+                    end
+                end
+                --the scores of the board as it is
+                if plain ~= nil then benefit() end
+            end
+        end
+        --a claustral prior on a monastery mini expansion tile: it scores its row and column at the end of the game
+        --(the abbot may be taken back earlier and scores them then)
+        if specialFeature[1] == 'Cloister' and specialFeature[3] ~= nil and monasteryIsSpecialTile(xIndex, zIndex) then
+            local position = tilePositionToFeatureMapPosition(i + 12, tileRotation)
+            local featureNum = getFeatureNumAt(xIndex, zIndex, position)
+            if featureNum ~= nil and tempJoinedFeature[featureNum] ~= nil then featureNum = tempJoinedFeature[featureNum] end
+            local figures = featureNum ~= nil and joinedActiveFigures[featureNum] or nil
+            if featureNum ~= nil and (figures == nil or #figures.followers == 0) then
+                --the abbot (it may be taken back with its points) or a follower (it stays until the end of the game,
+                --which matters little late in the game)
+                local figureNames = {}
+                if baselineFigures[player]['Abbot'] then table.insert(figureNames, 'Abbot') end
+                if baselineFollowerCounts[player] > 0 then table.insert(figureNames, 'Follower')
+                elseif baselineFigures[player]['Big Follower'] then table.insert(figureNames, 'Big Follower')
+                end
+                local feature = tempFeatureList[featureNum] or featureList[featureNum]
+                local risk = figureRisk
+                if feature ~= nil and feature.numOpenings > 0 then risk = risk + towerRisk end
+                for _, figureName in ipairs(figureNames) do
+                    local value = monasteryPriorScore(xIndex, zIndex) + math.min(numRemainingMoves, 10) * AI_PRIOR_GROWTH_PER_MOVE
+                    if figureName == 'Abbot' then
+                        value = value + AI_ABBOT_BONUS
+                    else
+                        value = value - STUCK_FOLLOWER_PENALTY * math.max(0, numRemainingMoves + 1 - baselineFollowerCounts[player])
+                    end
+                    if AIConsiderOption(moveScore + value - risk, xIndex, zIndex, tileRotation, position, figureName) then
+                        aiPriorChoice = {score = highestScore, rot = tileRotation, pos = position, name = figureName}
+                    end
+                end
+            end
+        end
+    end
+end
+
+--true if the move chosen with the tile places its figure as a prior
+AIPlannedPrior = function()
+    local choice = aiPriorChoice
+    return choice ~= nil and choice.score == highestScore and choice.rot == highestScoreRot and
+        choice.pos == aiHighestScorePos and choice.name == aiHighestScoreFigureName
+end
+
+--the princess of the tile placed sends away the knight of another player whose leaving is worth the most to the AI
+AIChoosePrincessKnight = function()
+    local player = activePlayers[currentPlayer]
+    local knights = {}
+    for _, guid in ipairs(PnDSeducibleKnights()) do
+        local knight = getObjectFromGUID(guid)
+        if knight ~= nil and knight.getVar('owner') ~= player then table.insert(knights, knight) end
+    end
+    local best = AIDecide(function()
+        local value = AIPrepareEvaluation()
+        local best, bestValue = nil, 0
+        for _, knight in ipairs(knights) do
+            local putBack = AILiftFigure(knight)
+            local v = value()
+            putBack()
+            if v > bestValue then best, bestValue = knight, v end
+        end
+        return best
+    end)
+    if best == nil then
+        gameNotification({"MESSAGE_AI_SKIPPING_FIGURE"}, NEUTRAL_COLOR, player)
+        return nextState('skip figure')
+    end
+    Wait.time(function() PnDSeduceKnightButton(best, player) end, 0.5)
+end
+
+--------------------------------------------------------------------------------
+--Ferries: the ferry on a lake links two of its roads
+--------------------------------------------------------------------------------
+
+--the AI places (or moves) the ferry where the roads it links are worth the most to it: each choice is tried on
+--the board, and the estimated scores are compared with those of the first choice
+AIChooseFerry = function()
+    local choices = ferryChoices()
+    local best = AIDecide(function()
+        local reference = nil
+        local best, bestValue = nil, nil
+        for _, choice in ipairs(choices) do
+            for _, link in ipairs(choice.links) do
+                ferryTryLink(choice.x, choice.z, link)
+                AIPrepareEvaluation()
+                local v = 0
+                if reference == nil then
+                    reference = table.shallow_copy(baselineScores)
+                else
+                    activeScores = baselineScores
+                    baselineScores = reference
+                    v = AICalculateCurrentPlayerScoreBenefit()
+                end
+                if bestValue == nil or v > bestValue then best, bestValue = {x = choice.x, z = choice.z, link = link}, v end
+            end
+        end
+        return best
+    end)
+    if best == nil then
+        for _, choice in ipairs(choices) do
+            if best == nil and choice.links[1] ~= nil then best = {x = choice.x, z = choice.z, link = choice.links[1]} end
+        end
+    end
+    if best == nil then return nextState('next') end
+    Wait.time(function() ferryChoose(best.x, best.z, best.link) end, 0.5)
+end
+
+--a choice in a mini-turn (choicePrompted): the AI answers for an AI player
+addHook('choicePrompted', function(kind, options)
+    local player = actingPlayer()
+    if not isAIPlayer(player) then return end
+    if kind == 'plague' then
+        local victim = AIChoosePlagueVictim(options) or options[1]
+        Wait.time(function() plaguedFollowerButton(victim, player) end, 0.5)
+    elseif kind == 'gold' then
+        --the gold bars are all alike
+        Wait.time(function() goldTakeGoldButton(getObjectFromGUID(options[1]), player) end, 0.5)
+    elseif kind == 'carcassonne' then
+        AIChooseMoveFromCarcassonne(options)
+    elseif kind == 'wagon' then
+        AIChooseWagonMove()
+    end
+end)
+
+--------------------------------------------------------------------------------
 --How the AI takes part in the game
 --------------------------------------------------------------------------------
 
@@ -3060,6 +4660,9 @@ end
 --all AI data will be recalculated at the beginning of the next AI player's turn
 addHook('tileAdded', function(xIndex, zIndex, tile, rotation, temp, invalidatedFeatureCoordinates)
     if validTileLocations == nil then return end
+    --the odds of a tentative tile are only used by the Hard AI's own valuation (not by the Easy one, nor when tiles
+    --are rated for an auction)
+    if temp and (aiRatingTiles or getPlayerOwner(activePlayers[currentPlayer]) ~= 'AIHard (Beta)') then return end
     AITileAdded(xIndex, zIndex, tile, rotation, temp)
     local targetTileConnectionOdds
     if temp then
@@ -3138,11 +4741,14 @@ end)
 
 --rating tiles for an AI player outside of its turn (the tiles of a bazaar auction)
 local aiTileRating = nil
+--true while a tile is rated
+aiRatingTiles = false
 
 --rates every tile in tiles (guids) for the player at index with the easy AI's move evaluation, in a coroutine,
---then calls done({[guid] = score}). returns false if the AI metadata is not built yet (no AI player had a turn)
+--then calls done({[guid] = score}). returns false if the AI metadata is not built yet (no AI player had a turn), and
+--for the Easy AI: then the bazaar uses the rough worth of what is on the tiles (cities, roads, pennants, monasteries)
 local function AIRateTiles(index, tiles, done)
-    if validTileLocations == nil then return false end
+    if validTileLocations == nil or getPlayerOwner(activePlayers[index]) == "AIEasy" then return false end
     aiTileRating = {index = index, tiles = tiles, done = done}
     startLuaCoroutine(Global, 'AIRateTilesCoroutine')
     return true
@@ -3158,7 +4764,29 @@ function AIRateTilesCoroutine()
     local savedPlayer = currentPlayer
     currentPlayer = request.index
     numRemainingMoves = math.floor(tilesRemaining / #activePlayers)
-    AICalculateBaselineScoresEasy()
+    --if the board can't be valued, the auction goes on with the rough worth of the tiles
+    local ok, err = pcall(AICalculateBaselineScoresEasy)
+    if not ok then
+        currentPlayer = savedPlayer
+        printToAll('AI: ' .. tostring(err), ERROR_COLOR)
+        request.done(values)
+        return 1
+    end
+    --only the places where a tile joins a city, road or monastery of the player are tried (the openings of its
+    --unfinished features); a tile that fits none of them keeps its rough worth
+    local player = activePlayers[request.index]
+    local ownOpenings = {}
+    for featureNum, figures in pairs(activeFigures) do
+        local feature = featureList[featureNum]
+        if feature ~= nil and feature.numOpenings > 0 and feature.nameOfFeature ~= 'Field' and feature.openingCoords ~= nil then
+            for _, follower in ipairs(figures.followers) do
+                if follower.getVar('owner') == player then
+                    for openingCoord, _ in pairs(feature.openingCoords) do ownOpenings[openingCoord] = true end
+                    break
+                end
+            end
+        end
+    end
     currentPlayer = savedPlayer
     lastFrameTime = os.clock()
     for _, guid in ipairs(request.tiles) do
@@ -3167,12 +4795,21 @@ function AIRateTilesCoroutine()
             highestScore = -999
             numIdenticalScore = 1
             for openingCoord, tileTiles in pairs(validTileLocations) do
-                if tileTiles[guid] ~= nil then
+                if ownOpenings[openingCoord] and tileTiles[guid] ~= nil then
                     local coord = string.split(openingCoord, "-")
                     for tileRotation, _ in pairs(tileTiles[guid]) do
                         currentPlayer = request.index
-                        AICalculateLocationScoreEasy(tile, tileRotation, tonumber(coord[1]), tonumber(coord[2]))
+                        aiRatingTiles = true
+                        --a placement that can't be valued is skipped: the auction must go on
+                        local ok, err = pcall(AICalculateLocationScoreEasy, tile, tileRotation, tonumber(coord[1]), tonumber(coord[2]))
+                        aiRatingTiles = false
                         currentPlayer = savedPlayer
+                        if not ok then
+                            if tileGridOccupied(tonumber(coord[1]), tonumber(coord[2])) and tileGrid[tonumber(coord[1])][tonumber(coord[2])].tile_guid == guid then
+                                removeTentativeTile(tonumber(coord[1]), tonumber(coord[2]))
+                            end
+                            printToAll('AI: ' .. tostring(err), ERROR_COLOR)
+                        end
                         if os.clock() - lastFrameTime > FRAME_TIME then
                             coroutine.yield(0)
                             lastFrameTime = os.clock()
@@ -3180,7 +4817,8 @@ function AIRateTilesCoroutine()
                     end
                 end
             end
-            --a tile unknown to the AI metadata is not rated (the caller keeps its rough worth)
+            --a tile unknown to the AI metadata, or that joins none of the player's features, is not rated (the caller
+            --keeps its rough worth)
             if highestScore > -999 then values[guid] = highestScore end
         end
     end

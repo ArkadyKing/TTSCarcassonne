@@ -5,6 +5,8 @@ local ferryAddFerryToTile, ferryCheckMove, ferryCheckTile, ferryCheckTileForLake
 
 local placedFerries = {}
 local ferriesLinkedQuadrants = {}
+--the lake tiles where the ferry may be placed or moved right now: {x, z} (for the AI)
+local ferryCandidateTiles = {}
 
 --Player scoring data specific to expansion
 function ferryInitializeAdditionalPlayerStats(player)
@@ -156,6 +158,7 @@ function ferrySearchSide(i)
 
         -- 4 add buttons to all tiles in lakeTiles
         if lakeTiles[1] ~= nil then
+            ferryCandidateTiles = lakeTiles
             local index = 1
             for _, lakeTile in ipairs(lakeTiles) do
                 ferryDisplayButtons(lakeTile.x, lakeTile.z)
@@ -293,6 +296,42 @@ function ferryPlaceFerryOn(link)
     return nextState('next')
 end
 
+--for the AI: where the ferry may go now: {x, z, links = {{a, b}, ...}} per lake tile (a, b: the road sides it links)
+function ferryChoices()
+    local choices = {}
+    for _, candidate in ipairs(ferryCandidateTiles) do
+        if tileGridOccupied(candidate.x, candidate.z) then
+            local sides = getTileDataForTile(getObjectFromGUID(tileGrid[candidate.x][candidate.z].tile_guid)).sides
+            local links = {}
+            for a = 1, 3 do
+                for b = a + 1, 4 do
+                    if sides[a] == 'Road' and sides[b] == 'Road' then table.insert(links, {a, b}) end
+                end
+            end
+            table.insert(choices, {x = candidate.x, z = candidate.z, links = links})
+        end
+    end
+    return choices
+end
+
+--for the AI: links the roads of the lake tile at (x, z) as the ferry on link would, without moving the ferry (to value it)
+function ferryTryLink(x, z, link)
+    local ferryTile = tileGrid[x][z]
+    local ferryTileObj = getObjectFromGUID(ferryTile.tile_guid)
+    if ferriesLinkedQuadrants == nil then ferriesLinkedQuadrants = {} end
+    ferriesLinkedQuadrants[ferryTile.tile_guid] = {link}
+    keepingLastPlacedTile(function()
+        removeTile(x, z, ferryTileObj)
+        addTile(x, z, ferryTileObj, ferryTile.rotation, false, false)
+    end)
+end
+
+--for the AI: places (or moves) the ferry on the lake tile at (x, z) on link, then the turn goes on
+function ferryChoose(x, z, link)
+    ferryTilePosition = {x = x, z = z}
+    return ferryPlaceFerryOn({link})
+end
+
 function ferryPlaceFerryOn12(object, sPlayer)
     if checkGameButtonPrivileges(sPlayer) then
         ferryPlaceFerryOn({{1, 2}})
@@ -351,6 +390,7 @@ end)
 
 onState('post figure events - place ferry', function()
     gameNotification({"MESSAGE_LAKE_PLACE_FERRY_PROMPT"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+    ferryCandidateTiles = {{x = lastPlacedTileX, z = lastPlacedTileZ}}
     return ferryDisplayButtons(lastPlacedTileX, lastPlacedTileZ)
 end)
 for side = 1, 4 do

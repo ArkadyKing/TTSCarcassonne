@@ -187,8 +187,18 @@ function HaSAddSheepToTileCoroutine()
     local tileData = getTileDataForTile(tile)
     local rotation = tileGrid[shepherdTileXIndex][shepherdTileZIndex].rotation
     local shepherdClosestTilePosition = findClosestTilePosition(shepherdTileXIndex, shepherdTileZIndex, shepherdXPosition, shepherdZPosition)
+    --a shepherd on an extra field spot of the tile (a special feature) belongs to the octants that spot is linked to
+    local shepherdPositions = {shepherdClosestTilePosition}
+    if shepherdClosestTilePosition > 12 and tileData.specialFeatures ~= nil then
+        local spot = tileData.specialFeatures[shepherdClosestTilePosition - 12]
+        if spot ~= nil and spot[2] ~= nil then shepherdPositions = spot[2] end
+    end
     for _, linkedOctants in pairs(tileData.linkedOctants) do
-        if table.contains(linkedOctants, shepherdClosestTilePosition) then
+        local shepherdField = false
+        for _, shepherdPosition in ipairs(shepherdPositions) do
+            if table.contains(linkedOctants, shepherdPosition) then shepherdField = true end
+        end
+        if shepherdField then
             for _, location in pairs(linkedOctants) do
                 local x, z = getTileFeatureLocation(location, tile, rotation)
                 local occupied = false

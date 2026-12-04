@@ -13,7 +13,8 @@
 --  turnExtras()                 before the extra tile of a builder (anyHook: returns true if it takes over the turn)
 --  turnActionsOver()            nothing else happens in this turn except an extra tile
 --  extraTile(player)            anyHook: returns true if player places another tile this turn
---  beforeGameOverScoring()      the end of the game was announced
+--  beforeGameOverScoring()      anyHook: the end of the game was announced; returns true while a player still has to act
+--                               (the state is entered again afterwards)
 
 onState('begin turn', function()
     printScoreToNotes()
@@ -145,7 +146,7 @@ onState('end turn', function()
 end)
 
 onState('game over - prompt moving from carcassonne', function()
-    runHooks('beforeGameOverScoring')
+    if anyHook('beforeGameOverScoring') then return end
     return nextState('next')
 end)
 

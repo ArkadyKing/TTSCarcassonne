@@ -29,6 +29,9 @@ local riverForkLocation = {position = {x=-3.18, y=2.32, z=14.31}, rotation = {x=
 --true while the lake or the spring is placed automatically
 local riverAutoPlacing = false
 
+--the river is the starting tile set (not placed next to the City of Carcassonne or the Wheel of Fortune)
+local riverStartsGame = false
+
 --Cache where the river spring and fork tiles end up because there are a few configuration options that could affect their location
 local riverSpringTile_Location
 local riverForkTile_Location
@@ -49,13 +52,27 @@ local function riverForkRequired()
     return riverForkFirst() or springTile_GUID == nil
 end
 
---the river stack can't be drawn from while the fork has to be placed
-local function riverSetBodyTilesLocked(locked)
-    local riverBodyTiles = riverBodyTiles_GUID ~= nil and getObjectFromGUID(riverBodyTiles_GUID) or nil
-    if riverBodyTiles ~= nil then
-        riverBodyTiles.setLock(locked)
-        riverBodyTiles.interactable = not locked
+--the spring must be the first river tile: it is placed next to the City of Carcassonne or the Wheel of Fortune
+--(house rules Fork First and Mix All change the order)
+local function riverSpringRequired()
+    if springTile_GUID == nil or getObjectFromGUID(springTile_GUID) == nil then return false end
+    return not riverForkFirst() and not controlPanelSettings['RiverMixAll']
+end
+
+--a river tile (or the river stack) that has to wait can't be taken: e.g. the river stack while the fork has to be placed
+local function riverSetTileLocked(guid, locked)
+    local obj = guid ~= nil and getObjectFromGUID(guid) or nil
+    if obj ~= nil then
+        obj.setLock(locked)
+        obj.interactable = not locked
     end
+end
+
+--the cell next to (x, z) across side (1-4, as used with tileConnectsToSide)
+local function riverNeighbor(x, z, side)
+    local diff = (side > 2) and 1 or -1
+    if side % 2 == 0 then return x + diff, z end
+    return x, z + diff
 end
 
 --Player scoring data specific to expansion
@@ -89,18 +106,33 @@ end
 
 --Automatically place the starting river tile: the spring, or the fork (Fork First).
 --Without Fork First the fork waits beside the board for the first player, and the river stack is locked until then.
+--With the City of Carcassonne or the Wheel of Fortune the river is not the starting tile: the first player places
+--the spring (or the fork with Fork First) next to the starting tiles, and the other river tiles are locked until then.
+--The lake (and with Fork First the spring) is placed automatically at the end, so it is locked.
+--Not used with the house rule Mix All.
 function riverPlaceStartingTiles()
+    riverSetTileLocked(lakeTile_GUID, true)
     if riverForkFirst() then
+        riverSetTileLocked(springTile_GUID, true)
         if forkTile_GUID ~= nil then
-            local location = computeStartingTileLocation(riverForkTile_Location.position, riverForkTile_Location.rotation)
-            local forkTile = getObjectFromGUID(forkTile_GUID)
-            forkTile.setLock(true)
-            addTile(location.xIndex, location.zIndex, forkTile, location.tileRotation, false, true)
-            forkTile_GUID = nil
+            if riverStartsGame then
+                local location = computeStartingTileLocation(riverForkTile_Location.position, riverForkTile_Location.rotation)
+                local forkTile = getObjectFromGUID(forkTile_GUID)
+                forkTile.setLock(true)
+                addTile(location.xIndex, location.zIndex, forkTile, location.tileRotation, false, true)
+                forkTile_GUID = nil
+            else
+                riverSetTileLocked(riverBodyTiles_GUID, true)
+            end
         end
         return
     end
     if springTile_GUID ~= nil then
+        if not riverStartsGame then
+            riverSetTileLocked(riverBodyTiles_GUID, true)
+            riverSetTileLocked(forkTile_GUID, true)
+            return
+        end
         local location = computeStartingTileLocation(riverSpringTile_Location.position, riverSpringTile_Location.rotation)
 
         local springTile = getObjectFromGUID(springTile_GUID)
@@ -110,12 +142,16 @@ function riverPlaceStartingTiles()
         springTile_GUID = nil
     end
     if riverForkRequired() then
-        riverSetBodyTilesLocked(true)
+        riverSetTileLocked(riverBodyTiles_GUID, true)
     end
 end
 
 --Display the appropriate startup instruction for the various river expansion sets
 function riverDisplayStartingInstructions(tileStack)
+    if (controlPanelSettings['StartingTileRiverII'] or controlPanelSettings['StartingTileRiver'] or controlPanelSettings['StartingTileRiverBB5']) and
+        (controlPanelSettings['StartingTileCoC'] or controlPanelSettings['StartingTileWoF']) then
+        allGameMessage({"MESSAGE_RIVER_WITH_COC_WOF_WARNING"}, ERROR_COLOR)
+    end
     if controlPanelSettings['StartingTileRiverII'] then
         allGameMessage({"MESSAGE_SETUP_RIVER_II_NOTIFICATION"}, NEUTRAL_COLOR)
 
@@ -145,6 +181,7 @@ local function riverShuffleIntoBodyTiles(expansionId, itemId)
 end
 
 function riverPrepareStartingTiles(placeRiverAsStartingTile)
+    riverStartsGame = placeRiverAsStartingTile
     local springTile_expansion_id
     local forkTile_expansion_id
 
@@ -377,6 +414,7 @@ local function riverAddLakeTile(lastPlacedTileX, lastPlacedTileZ, lastTile)
 
     --Check if not able to automatically place the lake
     if lakeTile_GUID ~= nil then
+        riverSetTileLocked(lakeTile_GUID, false)
         allGameMessage({"MESSAGE_MANUALLY_PLACE_RIVER_LAKE"}, NEUTRAL_COLOR, nil)
     end
 end
@@ -388,6 +426,7 @@ local function riverAddSpringTile()
     if springTile ~= nil and riverPlaceAtOpenEnd(springTile) then
         springTile_GUID = nil
     else
+        riverSetTileLocked(springTile_GUID, false)
         allGameMessage({"MESSAGE_MANUALLY_PLACE_RIVER_SPRING"}, NEUTRAL_COLOR, nil)
     end
 end
@@ -423,6 +462,7 @@ function riverNextTile()
     local spring = springTile_GUID
     if riverForkFirst() then spring = nil end
     local guids = {forkTile_GUID, riverBodyTiles_GUID, finalRiverTile_GUID, spring, lakeTile_GUID}
+    if riverSpringRequired() then guids = {springTile_GUID} end
     for i = 1, 5 do
         local guid = guids[i]
         if guid ~= nil then
@@ -455,6 +495,87 @@ local function riverIsBeingPlaced()
     return false
 end
 
+--the cells next to the open ends of the river (empty if no river is on the board yet)
+local function riverOpenEndCells()
+    local cells = {}
+    for x, column in pairs(tileGrid) do
+        for z, cell in pairs(column) do
+            local cellTile = getObjectFromGUID(cell.tile_guid)
+            local cellData = cellTile ~= nil and getTileDataForTile(cellTile) or nil
+            if cellData ~= nil then
+                for i=1, 4 do
+                    if cellData.sides[(3 + i - cell.rotation) % 4 + 1] == 'River' then
+                        local nx, nz = riverNeighbor(x, z, i)
+                        if not tileGridOccupied(nx, nz) then table.insert(cells, {x = nx, z = nz}) end
+                    end
+                end
+            end
+        end
+    end
+    return cells
+end
+
+--stands in for a tile that is still in the river stack, so the placement rules can be checked for it
+local function riverStackTileProxy(entry)
+    local dataId = string.match(entry.lua_script or '', "tileDataId%s*=%s*['\"]([^'\"]+)['\"]")
+    if dataId == nil then return nil end
+    return {guid = entry.guid, getGUID = function() return entry.guid end, getVar = function(name) if name == 'tileDataId' then return dataId end end, getTable = function() return nil end}
+end
+
+--some river tile still to be drawn (the fork, the river stack, the final tile) fits at an open end of the river
+--(true while it can't be told: no river on the board yet, or a tile without tile data)
+local function riverCanContinue()
+    local cells = riverOpenEndCells()
+    local tiles = {}
+    for _, guid in ipairs({forkTile_GUID or false, finalRiverTile_GUID or false}) do
+        local obj = guid and getObjectFromGUID(guid)
+        if obj then table.insert(tiles, obj) end
+    end
+    local riverBodyTiles = riverBodyTiles_GUID ~= nil and getObjectFromGUID(riverBodyTiles_GUID) or nil
+    if riverBodyTiles ~= nil then
+        for _, entry in ipairs(riverBodyTiles.getObjects()) do
+            local proxy = riverStackTileProxy(entry)
+            if proxy == nil then return true end
+            table.insert(tiles, proxy)
+        end
+    end
+    if #tiles == 0 then return true end --the river stack is used up: the river ends as usual
+    for _, tile in ipairs(tiles) do
+        for _, cell in ipairs(cells) do
+            for rotation=1, 4 do
+                if isValidTileLocation(tile, rotation, cell.x, cell.z, false) then return true end
+            end
+        end
+    end
+    --nothing fits (or the river closed on itself), unless there is no river on the board yet: the spring is still to be placed
+    return #cells == 0 and not riverIsFinishedRiver() and not riverIsOpen()
+end
+
+--no river tile left fits: they are removed, the lake (and with Fork First the spring) closes the river if it fits
+--(otherwise it is removed too), and the main tile stack is freed up
+local function riverEndEarly()
+    allGameMessage({"MESSAGE_RIVER_STUCK"}, ERROR_COLOR)
+    local removed = {}
+    for _, guid in ipairs({forkTile_GUID or false, riverBodyTiles_GUID or false, finalRiverTile_GUID or false}) do
+        local obj = guid and getObjectFromGUID(guid)
+        if obj then table.insert(removed, obj) end
+    end
+    forkTile_GUID = nil
+    riverBodyTiles_GUID = nil
+    finalRiverTile_GUID = nil
+    for _, obj in ipairs(removed) do obj.destruct() end
+    riverHandleFinalTile()
+    local closing = {lakeTile_GUID}
+    if riverForkFirst() then table.insert(closing, springTile_GUID) end
+    for _, guid in ipairs(closing) do
+        local tile = getObjectFromGUID(guid)
+        if tile ~= nil and not riverPlaceAtOpenEnd(tile) then
+            tile.destruct()
+        end
+    end
+    riverForgetTiles()
+end
+
 --the river tiles must form one river: no U-turns, no river that is not connected while the river is open
 --returns true (and explains if verbose) if the tile may not be placed there
 local function riverTilePlacementForbidden(tile, tileData, tileRotation, xIndex, zIndex, verbose)
@@ -467,6 +588,19 @@ local function riverTilePlacementForbidden(tile, tileData, tileRotation, xIndex,
     if riverForkFirst() and tile.getGUID() == springTile_GUID and not riverAutoPlacing then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_RIVER_SPRING_LAST"}, activePlayers[currentPlayer]) end
         return true
+    end
+    if riverSpringRequired() then
+        if tile.getGUID() ~= springTile_GUID then
+            if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_RIVER_SPRING_FIRST"}, activePlayers[currentPlayer]) end
+            return true
+        end
+        --the spring next to the starting tiles: its river flows away from them, not along them
+        for i=1, 4 do
+            if tileData.sides[(3 + i - tileRotation) % 4 + 1] == 'River' and not tileGridOccupied(riverNeighbor(xIndex, zIndex, (i + 1) % 4 + 1)) then
+                if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_RIVER_SPRING_DIRECTION"}, activePlayers[currentPlayer]) end
+                return true
+            end
+        end
     end
     local hasRiver = false
     local riverHasConnection = false
@@ -520,12 +654,18 @@ addHook('tilePlacementForbidden', riverTilePlacementForbidden)
 addHook('tileAdded', function(xIndex, zIndex, tile, rotation, temp)
     if temp then return end
     local guid = tile.getGUID()
+    if guid == forkTile_GUID or guid == springTile_GUID or guid == lakeTile_GUID then
+        --it may have been locked while it waited
+        tile.interactable = true
+    end
     if guid == forkTile_GUID then
         forkTile_GUID = nil
-        riverSetBodyTilesLocked(false)
+        riverSetTileLocked(riverBodyTiles_GUID, false)
     elseif guid == springTile_GUID then
         springTile_GUID = nil
-        if riverForkRequired() then riverSetBodyTilesLocked(true) end
+        --next to the City of Carcassonne or the Wheel of Fortune the other river tiles waited for the spring
+        riverSetTileLocked(forkTile_GUID, false)
+        riverSetTileLocked(riverBodyTiles_GUID, riverForkRequired())
     elseif guid == lakeTile_GUID then
         lakeTile_GUID = nil
     end
@@ -560,5 +700,8 @@ addHook('endTurn', function()
                 riverAddSpringTile()
             end
         end
+    end
+    if not controlPanelSettings['RiverMixAll'] and not riverCanContinue() then
+        riverEndEarly()
     end
 end)

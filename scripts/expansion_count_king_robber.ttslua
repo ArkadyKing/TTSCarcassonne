@@ -203,7 +203,10 @@ function CoCPrepareStartingTiles()
 
     --only use the count if it isn't disabled
     if not controlPanelSettings['CoCNoCount'] then
-        placeStartingItem('StartingTileCoC', 'CoC', 'CoCCount', nil, 0)
+        --the count moves with the tiles of the city
+        local count = startingTileSettings['StartingTileCoC']['CoC']['CoCCount']
+        local location = {position = {x = count.position.x, y = count.position.y, z = count.position.z + position_z_offset}, rotation = count.rotation}
+        placeStartingItem('StartingTileCoC', 'CoC', 'CoCCount', location, 0)
     end
 end
 
@@ -254,6 +257,9 @@ function CoCPromptMovingToCarcassonne()
     return false
 end
 
+--asks the players in turn (from the next player on) to move a follower from a quarter of the City of Carcassonne
+--to a feature completed by the tile placed (at the end of the game: to an unfinished feature);
+--returns true while a player is asked (the state is entered again after the move or the skip)
 --TODO: Refactor this
 function CoCPromptMovingFromCarcassonne()
     if not isMiniTurn() then
@@ -278,7 +284,9 @@ function CoCPromptMovingFromCarcassonne()
                 if tileGridOccupied(countXIndex, countZIndex) then
                     local countClosestPosition = findClosestPosition(countXIndex, countZIndex, countXPosition, countZPosition)
                     local countFeatureNum = tileGrid[countXIndex][countZIndex].featureMap[countClosestPosition]
-                    countNameOfFeature = featureList[countFeatureNum].nameOfFeature
+                    if countFeatureNum ~= nil and featureList[countFeatureNum] ~= nil then
+                        countNameOfFeature = featureList[countFeatureNum].nameOfFeature
+                    end
                 end
             end
 
@@ -467,7 +475,9 @@ function CoCPromptMovingFromCarcassonne()
                 CoCMiddlePosition.x = CoCMiddlePosition.x + TILE_SPACING / 2
                 createNormalizedArbitraryButton({x=-CoCMiddlePosition.x, y=CoCMiddlePosition.y, z=-CoCMiddlePosition.z}, labelButtonParam, true)
                 createNormalizedArbitraryButton({x=-CoCMiddlePosition.x, y=CoCMiddlePosition.y, z=-CoCMiddlePosition.z}, skipFigureButtonParam, true)
-                return
+                --choicePrompted(kind, options): the acting player may move a follower out of the city; an AI player answers it itself
+                runHooks('choicePrompted', 'carcassonne', carcassonneFigures[actingPlayer()])
+                return true
             else
                 carcassonneFigures[actingPlayer()] = nil
                 miniTurnAdvance()
@@ -477,6 +487,7 @@ function CoCPromptMovingFromCarcassonne()
         carcassonneFigures = nil
         barnFeatureNumbers = nil
     end
+    return false
 end
 
 function CoCSkipPlacingFigure(object, sPlayer)
@@ -488,8 +499,8 @@ function CoCSkipPlacingFigure(object, sPlayer)
         end
         carcassonneFigures[actingPlayer()] = nil
         miniTurnAdvance()
-        CoCPromptMovingFromCarcassonne()
-        return nextState('next')
+        --the state is entered again: the next player is asked, or the turn goes on
+        return nextState('skip figure')
     end
 end
 
@@ -650,6 +661,7 @@ function CoCIsValidMoveFromCity(newFigure, featureNum, verbose)
 end
 
 --newFigure was moved out of the City of Carcassonne; the other followers of its player stay
+--(during the game a player moves one follower per completed tile; at the end of the game they may move more)
 function CoCFigureMovedFromCity(newFigure)
     carcassonneFigures[newFigure.getVar('owner')][newFigure.getGUID()] = nil
     newFigure.highlightOff()
@@ -658,8 +670,15 @@ function CoCFigureMovedFromCity(newFigure)
         getObjectFromGUID(follower_guid).setLock(true)
     end
     if turnState == 'prompt moving from carcassonne' then
+        carcassonneFigures[actingPlayer()] = nil
         miniTurnAdvance()
     end
+end
+
+--the count (nil if it is not used)
+function CoCCount()
+    if CoCCount_GUID == nil then return nil end
+    return getObjectFromGUID(CoCCount_GUID)
 end
 
 addHook('loadData', function(saved_data)
@@ -690,7 +709,7 @@ addHook('turnActionsOver', CoCLockCount)
 addHook('beforeGameOverScoring', CoCPromptMovingFromCarcassonne)
 
 onState('prompt moving from carcassonne', function()
-    CoCPromptMovingFromCarcassonne()
+    if CoCPromptMovingFromCarcassonne() then return end
     return nextState('next')
 end)
 

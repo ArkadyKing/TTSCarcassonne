@@ -97,6 +97,11 @@ local function monasteryAbbotScore(xIndex, zIndex)
     return score
 end
 
+--for the AI: what a prior on the monastery at the given grid position scores with the tiles on the board now
+function monasteryPriorScore(xIndex, zIndex)
+    return monasteryAbbotScore(xIndex, zIndex)
+end
+
 --replaces the scoring markers of the cloister traversal (3x3 square) with the tiles a prior scores:
 --the monastery and the tiles in its row and column up to the first gap
 local function monasteryMarkAbbotTiles(xIndex, zIndex)

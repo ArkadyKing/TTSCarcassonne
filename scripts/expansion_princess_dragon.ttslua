@@ -112,6 +112,16 @@ function PnDFairyEligibleFollowers()
     return eligibleFollowers
 end
 
+--for the AI: the fairy (nil if it is not in play) and the followers it stands with
+function PnDFairyState()
+    return PnDFairyObject(), PnDFairyEligibleFollowers()
+end
+
+--for the AI: the knights the princess on the tile placed this turn may send away (guids)
+function PnDSeducibleKnights()
+    return seducedKnights or {}
+end
+
 function PnDFairyReward()
     local eligibleFollowers = PnDFairyEligibleFollowers()
     for _, eligibleFollower in ipairs(eligibleFollowers) do
@@ -375,6 +385,38 @@ function PnDCreateDragonButtons()
         allGameMessage({"MESSAGE_DRAGON_STUCK"}, player_color_tints[actingPlayer()], actingPlayer())
         return false
     end
+end
+
+--where the dragon stands (nil if it is not in play), and the moves it may make: {direction = 1-4 (SIDE_DELTA), x, z}
+--(onto a tile it has not visited in this flight and that is not protected)
+function PnDDragonMoves()
+    local dragon = getObjectFromGUID(dragon_GUID)
+    if not controlPanelSettings['PnDDragon'] or dragon == nil then return nil, nil, {} end
+    local xIndex, zIndex, _, _ = getFigureTileLocation(dragon)
+    local moves = {}
+    for i=1, 4 do
+        local newX = xIndex + SIDE_DELTA[i].x
+        local newZ = zIndex + SIDE_DELTA[i].z
+        if tileGridOccupied(newX, newZ) and not table.contains(dragonIllegalTiles, {newX, newZ}) then
+            table.insert(moves, {direction = i, x = newX, z = newZ})
+        end
+    end
+    return xIndex, zIndex, moves
+end
+
+--the dragon is awake (it moves when a tile with a dragon is placed)
+function PnDDragonIsAwake()
+    return controlPanelSettings['PnDDragon'] and dragonHasAwaken and dragon_GUID ~= nil
+end
+
+--the moves the dragon has left in this flight, and the tiles it may not enter any more
+function PnDDragonFlight()
+    return dragonMovesRemaining, dragonIllegalTiles
+end
+
+--an AI player moves the dragon in direction (1-4, as SIDE_DELTA)
+function PnDAIMoveDragon(direction)
+    PnDMoveDragonDirection(direction)
 end
 
 function PnDHighlightIllegalDragonTiles(on)
@@ -681,10 +723,30 @@ onState('post figure event - dragon movement - delay', function()
 end)
 
 onState('post figure event - dragon movement - lock', PnDLockDragonState)
---a tile with the dragon drawn before the volcano woke it up
-addHook('tileDrawn', function(tile)
+--true if tile has the dragon and the volcano has not woken it up yet: the tile goes back into the stack, which is
+--shuffled, and another tile is drawn (only while there is a stack to put it in)
+function PnDDragonTileGoesBack(tile)
+    if not controlPanelSettings['PnDDragon'] or tile == nil or tileSupplyDeck() == nil then return false end
     local specialFeatures = getTileDataForTile(tile).specialFeatures
-    if controlPanelSettings['PnDDragon'] and PnDTileHasDragon(specialFeatures) and not PnDIsDragonAwake(specialFeatures) then
-        gameNotification({"MESSAGE_DRAGON_TILE_DRAWN_BEFORE_AWAKENED"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
-    end
+    return PnDTileHasDragon(specialFeatures) and not PnDIsDragonAwake(specialFeatures)
+end
+
+--a tile revealed for a bazaar auction (Bridges, Castles & Bazaars) goes back too
+addHook('tileGoesBackToStack', PnDDragonTileGoesBack)
+--a tile with the dragon drawn by a person before the volcano woke it up: once the player lets go of it (in the
+--hand or on the table), it goes back into the stack (the AI does this itself when it draws)
+addHook('tileDrawn', function(tile)
+    if turnState ~= 'awaiting tile placement' or isAIPlayer(activePlayers[currentPlayer]) then return end
+    if not PnDDragonTileGoesBack(tile) then return end
+    gameNotification({"MESSAGE_DRAGON_TILE_DRAWN_BEFORE_AWAKENED"}, NEUTRAL_COLOR, activePlayers[currentPlayer])
+    local guid = tile.getGUID()
+    Wait.condition(function()
+        local drawnTile = getObjectFromGUID(guid)
+        local deck = tileSupplyDeck()
+        if drawnTile == nil or deck == nil then return end
+        tileSupplyPutBack(drawnTile, function() end)
+    end, function()
+        local drawnTile = getObjectFromGUID(guid)
+        return drawnTile == nil or drawnTile.held_by_color == nil
+    end)
 end)

@@ -6,7 +6,23 @@ local AnMHasAvailableWagonFeature, AnMInitializeAdditionalPlayerStats, AnMIsVali
 local wagonFeatures = {}
 --where each scored wagon stood: {x, z} of its tile (Carcassonne II rules: it moves at most one tile away)
 local wagonTiles = {}
+--a wagon scored in a castle (Bridges, Castles & Bazaars) moves within the castle fief instead: ["x-z"] = true per tile
+local wagonAreas = {}
 local newBarn = nil
+
+--whether the scored wagon of player may move to a feature on the tile at (x, z): in a castle fief, else (Carcassonne II)
+--on its own tile or one of the 8 tiles around it
+local function AnMInWagonRange(player, x, z)
+    if wagonAreas[player] ~= nil then return wagonAreas[player][x .. "-" .. z] == true end
+    local tile = controlPanelSettings['AnMWagonCrossesFields'] and wagonTiles[player] or nil
+    return tile == nil or (math.abs(x - tile.x) <= 1 and math.abs(z - tile.z) <= 1)
+end
+
+--the scored wagon of player has moved on or stays
+local function AnMClearWagon(player)
+    wagonFeatures[player] = nil
+    wagonAreas[player] = nil
+end
 
 --the feature map positions of a tile, including its special features (cloisters, ...)
 local function AnMTilePositions(x, z)
@@ -31,19 +47,37 @@ end
 local function AnMWagonCandidateFeatures(player)
     local wagonFeatureNum = wagonFeatures[player]
     if wagonFeatureNum == nil then return nil end
+    local candidates = {}
+    if wagonAreas[player] ~= nil then
+        --a wagon from a castle: any feature in the castle fief
+        for key, _ in pairs(wagonAreas[player]) do
+            local coord = string.split(key, '-')
+            local x, z = tonumber(coord[1]), tonumber(coord[2])
+            if tileGridOccupied(x, z) then
+                for _, featureMapPosition in ipairs(AnMTilePositions(x, z)) do
+                    local featureNum = getFeatureNumAt(x, z, featureMapPosition)
+                    local name = featureNum ~= nil and featureList[featureNum] ~= nil and featureList[featureNum].nameOfFeature or nil
+                    if name == 'City' or name == 'Road' or table.contains(CLOISTER_FEATURES, name) then
+                        candidates[featureNum] = true
+                    end
+                end
+            end
+        end
+        return candidates
+    end
     local tile = wagonTiles[player]
     if not controlPanelSettings['AnMWagonCrossesFields'] or tile == nil then
         if linkedFeatures['Road Intersection'][wagonFeatureNum] == nil then return nil end
         return table.shallow_copy(linkedFeatures['Road Intersection'][wagonFeatureNum])
     end
-    local candidates = {}
     for x = tile.x - 1, tile.x + 1 do
         for z = tile.z - 1, tile.z + 1 do
             if tileGridOccupied(x, z) then
                 for _, featureMapPosition in ipairs(AnMTilePositions(x, z)) do
                     local featureNum = getFeatureNumAt(x, z, featureMapPosition)
-                    if featureNum ~= nil and featureNum ~= wagonFeatureNum and featureList[featureNum] ~= nil and
-                       featureList[featureNum].nameOfFeature ~= 'Field' then
+                    local name = featureNum ~= nil and featureList[featureNum] ~= nil and featureList[featureNum].nameOfFeature or nil
+                    if featureNum ~= nil and featureNum ~= wagonFeatureNum and name ~= nil and
+                       (name == 'City' or name == 'Road' or table.contains(CLOISTER_FEATURES, name)) then
                         candidates[featureNum] = true
                     end
                 end
@@ -65,6 +99,22 @@ function AnMSetWagonOwner(follower, featureNum)
         wagonFeatures[follower.getVar('owner')] = featureNum
         local x, z = getFigureTileLocation(follower)
         wagonTiles[follower.getVar('owner')] = {x = x, z = z}
+        wagonAreas[follower.getVar('owner')] = nil
+    end
+end
+
+--a wagon in a castle that scores may move on to a feature in the castle fief (CAR: Bridges, Castles & Bazaars)
+local function AnMCastleScored(castleId, owner, follower, fief, figureGuids)
+    if not controlPanelSettings['AnMWagon'] or fief == nil then return end
+    for _, guid in ipairs(figureGuids or {}) do
+        local figure = getObjectFromGUID(guid)
+        if figure ~= nil and figure.getVar('figureName') == 'Wagon' then
+            local player = figure.getVar('owner')
+            --no feature to leave: the castle's small city is complete anyway
+            wagonFeatures[player] = -1
+            wagonTiles[player] = nil
+            wagonAreas[player] = fief
+        end
     end
 end
 
@@ -77,20 +127,17 @@ function AnMCheckReplaceFinishedWagons(newFigure, featureNum, player)
     if not AnMIsValidWagonLocation(newFigure, featureNum, player, true) then
         return false
     end
-    --Carcassonne II: the wagon stands on its own tile or on one of the 8 tiles around it
-    local wagonTile = wagonTiles[player]
-    if controlPanelSettings['AnMWagonCrossesFields'] and wagonTile ~= nil then
-        local x, z = getFigureTileLocation(newFigure)
-        if math.abs(x - wagonTile.x) > 1 or math.abs(z - wagonTile.z) > 1 then
-            allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON_TOO_FAR"}, player)
-            return false
-        end
+    --Carcassonne II: the wagon stands on its own tile or on one of the 8 tiles around it (from a castle: in its fief)
+    local x, z = getFigureTileLocation(newFigure)
+    if not AnMInWagonRange(player, x, z) then
+        allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON_TOO_FAR"}, player)
+        return false
     end
 
     --Keep track of the wagon moves done by the player
     statsCount(player, 'Wagon Moves')
 
-    wagonFeatures[player] = nil
+    AnMClearWagon(player)
     return true
 end
 
@@ -112,9 +159,11 @@ function AnMReplaceFinishedWagons()
                 createNormalizedArbitraryButton({x=-lastPlacedTileX * TILE_SPACING + MIDDLE_OFFSET.x, y=TABLE_SURFACE_Y, z=lastPlacedTileZ * TILE_SPACING - MIDDLE_OFFSET.z}, skipFigureButtonParam, true)
                 --the wagon may move to any tile
                 runHooks('figurePromptShown', true)
+                --choicePrompted(kind, options): the acting player may move the wagon on (options: the scored feature); an AI player answers it itself
+                runHooks('choicePrompted', 'wagon', wagonFeatures[player])
                 return false
             else
-                wagonFeatures[player] = nil
+                AnMClearWagon(player)
                 allGameMessage({"MESSAGE_WAGON_NO_FEATURES", {'{p1}', getPlayerOwnerName(player)}}, player_color_tints[player], player)
             end
         end
@@ -135,6 +184,16 @@ function AnMIsValidWagonLocation(newFigure, featureNum, player, verbose)
     end
     if nameOfFeature == 'Field' then
         if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON"}, actingPlayer()) end
+        return false
+    end
+    --only the abbot goes on a garden
+    if nameOfFeature == 'Garden' then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_GARDEN"}, actingPlayer()) end
+        return false
+    end
+    --the wagon goes on cities, roads and monasteries only (not on a tower, a flier spot, a crown, ...)
+    if nameOfFeature ~= 'City' and nameOfFeature ~= 'Road' and not table.contains(CLOISTER_FEATURES, nameOfFeature) then
+        if verbose then allErrorMessage({"MESSAGE_INVALID_LOCATION_WAGON_NOT_CONNECTED"}, actingPlayer()) end
         return false
     end
     if nameOfFeature == 'Road' and controlPanelSettings['BaseDisableRoads'] then
@@ -231,10 +290,38 @@ function AnMHasAvailableWagonFeature(player)
     if numberOfLinkedFeatures > 0 then return true else return false end
 end
 
+--where the scored wagon of player may move on: {featureNum, x, z, position} per feature, for the AI
+function AnMWagonDestinations(wagon, player)
+    local destinations = {}
+    local seen = {}
+    for x, tileColumn in pairs(tileGrid) do
+        for z, _ in pairs(tileColumn) do
+            if AnMInWagonRange(player, x, z) then
+                for _, featureMapPosition in ipairs(AnMTilePositions(x, z)) do
+                    local featureNum = getFeatureNumAt(x, z, featureMapPosition)
+                    if featureNum ~= nil and not seen[featureNum] and featureList[featureNum] ~= nil then
+                        seen[featureNum] = true
+                        if AnMIsValidWagonLocation(wagon, featureNum, player, false) then
+                            table.insert(destinations, {featureNum = featureNum, x = x, z = z, position = featureMapPosition})
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return destinations
+end
+
+--the AI moved the scored wagon of player on (what dropping it does for a person)
+function AnMWagonMoved(player)
+    statsCount(player, 'Wagon Moves')
+    AnMClearWagon(player)
+end
+
 function AnMSkipWagonButton(object, sPlayer)
     if checkGameButtonPrivileges(sPlayer) then
         clearArbitraryButtons()
-        wagonFeatures[actingPlayer()] = nil
+        AnMClearWagon(actingPlayer())
         if AnMReplaceFinishedWagons() then
             return nextState('next')
         end
@@ -273,10 +360,9 @@ function AnMShowWagonFeatureMarkers(newFigure, player)
     end
 
     --Carcassonne II: the wagon may only stand on the tiles around it (a feature may reach further)
-    local wagonTile = controlPanelSettings['AnMWagonCrossesFields'] and wagonTiles[player] or nil
     for x, tileColumn in pairs(tileGrid) do
         for z, tileLocation in pairs(tileColumn) do
-            local inRange = wagonTile == nil or (math.abs(x - wagonTile.x) <= 1 and math.abs(z - wagonTile.z) <= 1)
+            local inRange = AnMInWagonRange(player, x, z)
             for _, featureMapPosition in ipairs(inRange and AnMTilePositions(x, z) or {}) do
                 local featureNum = getFeatureNumAt(x, z, featureMapPosition)
                 if linkedRoadFeatures[featureNum] ~= nil then
@@ -369,11 +455,13 @@ end
 addHook('loadData', function(saved_data)
     wagonFeatures = saved_data.wagonFeatures
     wagonTiles = saved_data.wagonTiles or {}
+    wagonAreas = saved_data.wagonAreas or {}
     newBarn = saved_data.newBarn
 end)
 addHook('saveData', function(saved_data)
     saved_data.wagonFeatures = wagonFeatures
     saved_data.wagonTiles = wagonTiles
+    saved_data.wagonAreas = wagonAreas
     saved_data.newBarn = newBarn
 end)
 addHook('initializeAdditionalPlayerStats', AnMInitializeAdditionalPlayerStats)
@@ -381,10 +469,13 @@ addHook('initializeAdditionalPlayerStats', AnMInitializeAdditionalPlayerStats)
 addHook('beginTurn', function()
     wagonFeatures = {}
     wagonTiles = {}
+    wagonAreas = {}
     newBarn = nil
 end)
 --a scored wagon may move on to a connected feature
 addHook('followerScored', AnMSetWagonOwner)
+--a wagon in a castle that scores may move on in the castle fief
+addHook('castleScored', AnMCastleScored)
 --true (once) if figure is the barn placed this turn: it scores the field before the followers are gone
 addHook('consumeNewBarn', function(figure)
     if newBarn ~= nil and figure.getGUID() == newBarn then

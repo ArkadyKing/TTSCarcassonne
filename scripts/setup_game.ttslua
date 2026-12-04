@@ -408,7 +408,8 @@ function startGame()
     end
 
     -- If playing a river expansion without CoC or WoF place the spring and fork (if included) as starting tiles
-    if not controlPanelSettings['RiverMixAll'] and not controlPanelSettings['StartingTileCoC'] and not controlPanelSettings['StartingTileWoF'] then
+    -- (with CoC or WoF the river tiles that have to wait for the spring are locked)
+    if not controlPanelSettings['RiverMixAll'] then
         riverPlaceStartingTiles()
     end
 
@@ -670,7 +671,10 @@ function prepareStartingTiles()
         placeStartingItem('StartingTileWoF', 'WoF', 'WoFStartingTiles', nil, position_z_offset)
 
         if pigIsEnabled() then
-            placeStartingItem('StartingTileWoF', 'WoF', 'WoFPig', nil, 0)
+            --the pig moves with the tiles of the wheel
+            local pig = startingTileSettings['StartingTileWoF']['WoF']['WoFPig']
+            local location = {position = {x = pig.position.x, y = pig.position.y, z = pig.position.z + position_z_offset}, rotation = pig.rotation}
+            placeStartingItem('StartingTileWoF', 'WoF', 'WoFPig', location, 0)
         end
 
         -- River can be used, but not as a starting tile
